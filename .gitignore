@@ -1,0 +1,14 @@
+# Environment
+.env
+
+# Go
+*.exe
+*.out
+/vendor/
+
+# IDE
+.idea/
+.vscode/
+
+# Logs
+*.log
