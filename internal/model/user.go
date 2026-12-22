@@ -2,10 +2,16 @@ package model
 
 import "time"
 
+// 用户状态，与 users.status 的取值保持一致。
+const (
+	UserStatusDisabled uint8 = 0 // 停用/封禁
+	UserStatusActive   uint8 = 1 // 正常
+)
+
 type User struct {
 	ID           uint64    `gorm:"column:id;primaryKey;autoIncrement"`
 	Username     string    `gorm:"column:username;type:varchar(64);not null;uniqueIndex:uk_username"`
-	PasswordHash string    `gorm:"column:password_hash;type:varchar(255);not null"`
+	PasswordHash string    `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
 	Nickname     string    `gorm:"column:nickname;type:varchar(64);not null"`
 	AvatarURL    *string   `gorm:"column:avatar_url;type:varchar(512)"`
 	Status       uint8     `gorm:"column:status;type:tinyint unsigned;not null;default:1"`

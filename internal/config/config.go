@@ -9,6 +9,14 @@ import (
 	"github.com/joho/godotenv"
 )
 
+// 运行环境取值。只允许这三个，避免 "prod"、"Production" 这类拼写让
+// gin.SetMode(ReleaseMode) 静默失效——生产跑在 debug 模式下是很常见的事故源。
+const (
+	EnvDevelopment = "development"
+	EnvProduction  = "production"
+	EnvTest        = "test"
+)
+
 type Config struct {
 	App   AppConfig
 	MySQL MySQLConfig
@@ -26,69 +34,81 @@ type MySQLConfig struct {
 	User     string
 	Password string
 	Database string
+
+	// 连接池参数：写死在代码里就没法按环境调整，生产必须能用环境变量覆盖。
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+
+	// 网络超时：缺这几项时，网络抖动会让建连和读写挂在 TCP 层直到系统级超时。
+	ConnectTimeout time.Duration
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
 }
 
 type JWTConfig struct {
 	Secret        string
 	AccessExpire  time.Duration
 	RefreshExpire time.Duration
+	// RefreshRotateGrace 是轮换宽限期：并发刷新时，刚被换掉的旧 token 在这段时间内
+	// 只返回"请重试"，不判为泄露；超过它再用旧 token 就撤销整条会话。
+	RefreshRotateGrace time.Duration
 }
 
 func Load() (*Config, error) {
 	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("failed to load .env file: %w", err)
 	}
-	cfg := &Config{}
-	cfg.App.Env = os.Getenv("APP_ENV")
-	if cfg.App.Env == "" {
-		cfg.App.Env = "development"
-	}
-	port := os.Getenv("APP_PORT")
-	if port == "" {
-		port = "8080"
-	}
-	portInt, err := strconv.Atoi(port)
-	if err != nil {
-		return nil, err
-	}
-	cfg.App.Port = portInt
 
-	cfg.MySQL.Host = os.Getenv("MYSQL_HOST")
-	if cfg.MySQL.Host == "" {
-		cfg.MySQL.Host = "127.0.0.1"
-	}
-	sqlPort := os.Getenv("MYSQL_PORT")
-	if sqlPort == "" {
-		sqlPort = "3306"
-	}
-	sqlPortInt, err := strconv.Atoi(sqlPort)
-	if err != nil {
+	cfg := &Config{}
+	var err error
+
+	cfg.App.Env = getEnv("APP_ENV", "development")
+	if cfg.App.Port, err = envInt("APP_PORT", 8080); err != nil {
 		return nil, err
 	}
-	cfg.MySQL.Port = sqlPortInt
+
+	cfg.MySQL.Host = getEnv("MYSQL_HOST", "127.0.0.1")
+	if cfg.MySQL.Port, err = envInt("MYSQL_PORT", 3306); err != nil {
+		return nil, err
+	}
 	cfg.MySQL.User = os.Getenv("MYSQL_USER")
 	cfg.MySQL.Password = os.Getenv("MYSQL_PASSWORD")
 	cfg.MySQL.Database = os.Getenv("MYSQL_DATABASE")
 
+	if cfg.MySQL.MaxOpenConns, err = envInt("MYSQL_MAX_OPEN_CONNS", 25); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.MaxIdleConns, err = envInt("MYSQL_MAX_IDLE_CONNS", 10); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.ConnMaxLifetime, err = envDuration("MYSQL_CONN_MAX_LIFETIME", time.Hour); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.ConnMaxIdleTime, err = envDuration("MYSQL_CONN_MAX_IDLE_TIME", 10*time.Minute); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.ConnectTimeout, err = envDuration("MYSQL_CONNECT_TIMEOUT", 5*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.ReadTimeout, err = envDuration("MYSQL_READ_TIMEOUT", 10*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.MySQL.WriteTimeout, err = envDuration("MYSQL_WRITE_TIMEOUT", 10*time.Second); err != nil {
+		return nil, err
+	}
+
 	cfg.JWT.Secret = os.Getenv("JWT_SECRET")
-	jwtAccess := os.Getenv("JWT_ACCESS_EXPIRE")
-	if jwtAccess == "" {
-		jwtAccess = "30m"
-	}
-	accessDuration, err := time.ParseDuration(jwtAccess)
-	if err != nil {
+	if cfg.JWT.AccessExpire, err = envDuration("JWT_ACCESS_EXPIRE", 30*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.JWT.AccessExpire = accessDuration
-	jwtRefresh := os.Getenv("JWT_REFRESH_EXPIRE")
-	if jwtRefresh == "" {
-		jwtRefresh = "168h"
-	}
-	refreshDuration, err := time.ParseDuration(jwtRefresh)
-	if err != nil {
+	if cfg.JWT.RefreshExpire, err = envDuration("JWT_REFRESH_EXPIRE", 168*time.Hour); err != nil {
 		return nil, err
 	}
-	cfg.JWT.RefreshExpire = refreshDuration
+	if cfg.JWT.RefreshRotateGrace, err = envDuration("JWT_REFRESH_ROTATE_GRACE", 10*time.Second); err != nil {
+		return nil, err
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -97,8 +117,13 @@ func Load() (*Config, error) {
 }
 
 func (c *Config) Validate() error {
-	if c.App.Env == "" || c.App.Port < 1 || c.App.Port > 65535 {
-		return fmt.Errorf("env文件为空或端口号不在合理范围内")
+	switch c.App.Env {
+	case EnvDevelopment, EnvProduction, EnvTest:
+	default:
+		return fmt.Errorf("APP_ENV 只能是 development/production/test，当前为 %q", c.App.Env)
+	}
+	if c.App.Port < 1 || c.App.Port > 65535 {
+		return fmt.Errorf("APP_PORT 必须在 1-65535 之间，当前为 %d", c.App.Port)
 	}
 	if c.MySQL.Host == "" || c.MySQL.Port < 1 || c.MySQL.Port > 65535 || c.MySQL.Database == "" {
 		return fmt.Errorf("主机号不能为空或mysql端口号不在合理范围内或数据库为空")
@@ -106,8 +131,9 @@ func (c *Config) Validate() error {
 	if c.MySQL.User == "" || c.MySQL.Password == "" {
 		return fmt.Errorf("MySQL用户名或密码错误")
 	}
-	if c.JWT.Secret == "" {
-		return fmt.Errorf("JWT密钥不能为空")
+	// HS256 的安全性完全依赖密钥长度：256 位 = 32 字节，短于此可被离线暴力破解。
+	if len(c.JWT.Secret) < 32 {
+		return fmt.Errorf("JWT_SECRET 至少 32 字节（当前 %d 字节）", len(c.JWT.Secret))
 	}
 	if c.JWT.AccessExpire <= 0 {
 		return fmt.Errorf("AccessExpire 必须大于0")
@@ -115,5 +141,43 @@ func (c *Config) Validate() error {
 	if c.JWT.RefreshExpire <= 0 || c.JWT.RefreshExpire <= c.JWT.AccessExpire {
 		return fmt.Errorf("RefreshExpire 必须大于0且RefreshExpire必须大于AccessExpire")
 	}
+	// 允许为 0（由 service 兜底 10s），但不允许负数。
+	if c.JWT.RefreshRotateGrace < 0 {
+		return fmt.Errorf("JWT_REFRESH_ROTATE_GRACE 不能为负数")
+	}
 	return nil
+}
+
+func getEnv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// envInt 读取整数环境变量：为空用默认值，非法直接报错。
+// 不静默回落到默认值，否则 MYSQL_PORT=33o6 这类手误会被悄悄吃掉。
+func envInt(key string, def int) (int, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s 必须是整数: %w", key, err)
+	}
+	return v, nil
+}
+
+// envDuration 读取时长环境变量，格式同 time.ParseDuration（30m、10s、168h）。
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def, nil
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s 必须是合法时长（如 30m、10s、168h）: %w", key, err)
+	}
+	return v, nil
 }

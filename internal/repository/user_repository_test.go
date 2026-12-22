@@ -73,7 +73,6 @@ func TestUserRepositoryCreate(t *testing.T) {
 					WillReturnError(tt.dbErr)
 				mock.ExpectRollback()
 			}
-
 			err := repo.Create(t.Context(), user)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("期望错误 %v，实际 %v", tt.wantErr, err)
@@ -141,5 +140,27 @@ func TestUserRepositoryGetByUsername(t *testing.T) {
 				t.Errorf("查询结果不符合预期：%+v", user)
 			}
 		})
+	}
+}
+
+func TestUserRepositoryUpdateProfileKeepsAvatar(t *testing.T) {
+	repo, mock := setupUserRepositoryTest(t)
+	nickname := "新昵称"
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `users` SET `nickname`=\\?,\\s*`updated_at`=\\? WHERE id = \\?").
+		WithArgs(nickname, sqlmock.AnyArg(), uint64(1)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT \\* FROM `users` WHERE `users`\\.`id` = \\? ORDER BY `users`\\.`id` LIMIT \\?").
+		WithArgs(uint64(1), 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "password_hash", "nickname", "avatar_url", "status", "created_at", "updated_at"}).
+			AddRow(1, "alice", "h", "新昵称", "https://cdn.example.com/a.png", 1, time.Now(), time.Now()))
+	user, err := repo.UpdateProfile(t.Context(), 1, &nickname, nil)
+	if err != nil {
+		t.Fatalf("期望成功，实际 %v", err)
+	}
+	if user.AvatarURL == nil || *user.AvatarURL == "" {
+		t.Fatalf("改昵称不应该清空头像，实际 %+v", user.AvatarURL)
 	}
 }

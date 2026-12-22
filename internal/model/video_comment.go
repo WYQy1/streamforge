@@ -2,6 +2,11 @@ package model
 
 import "time"
 
+const (
+	CommentStatusDeleted uint8 = 0
+	CommentStatusActive  uint8 = 1
+)
+
 type VideoComment struct {
 	ID        uint64    `gorm:"column:id;primaryKey;autoIncrement;index:idx_video_status_created_id,priority:4"`
 	UserID    uint64    `gorm:"column:user_id;type:bigint unsigned;not null"`

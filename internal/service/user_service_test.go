@@ -5,13 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/WYQy1/streamforge/internal/apperror"
-	"github.com/WYQy1/streamforge/internal/auth"
 	"github.com/WYQy1/streamforge/internal/model"
 )
 
@@ -37,11 +35,38 @@ func (m *mockUserRepository) Create(ctx context.Context, user *model.User) error
 }
 
 func (m *mockUserRepository) GetByID(ctx context.Context, id uint64) (*model.User, error) {
-	return nil, nil
+	for _, u := range m.users {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return nil, apperror.ErrUserNotFound
 }
 
 func (m *mockUserRepository) GetByUsername(ctx context.Context, username string) (*model.User, error) {
-	return m.users[username], nil
+	u, ok := m.users[username]
+	if !ok {
+		return nil, apperror.ErrUserNotFound
+	}
+	return u, nil
+}
+
+func (m *mockUserRepository) UpdateProfile(ctx context.Context, id uint64, nickname *string, avatarURL *string) (*model.User, error) {
+	u, ok := m.users["alice"]
+	if !ok {
+		return nil, apperror.ErrUserNotFound
+	}
+	if nickname != nil {
+		u.Nickname = *nickname
+	}
+	if avatarURL != nil {
+		if *avatarURL == "" {
+			u.AvatarURL = nil
+		} else {
+			u.AvatarURL = avatarURL
+		}
+	}
+	return u, nil
 }
 
 func TestUserService_Create(t *testing.T) {
@@ -89,12 +114,7 @@ func TestUserService_Create(t *testing.T) {
 				tt.mock(repo)
 			}
 
-			tokenManager := auth.NewTokenManager(
-				"test-secret-key-for-jwt",
-				time.Hour,
-			)
-
-			svc := NewUserService(repo, tokenManager)
+			svc := NewUserService(repo)
 
 			user, err := svc.Create(context.Background(), tt.input)
 
@@ -117,3 +137,87 @@ func TestUserService_Create(t *testing.T) {
 		})
 	}
 }
+
+func TestUserService_Authenticate(t *testing.T) {
+	const password = "123456"
+	// 测试里用 MinCost，避免每个用例都付 bcrypt 默认开销。
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	require.NoError(t, err)
+	hashStr := string(hash)
+
+	active := &model.User{ID: 7, Username: "alice", PasswordHash: hashStr, Status: model.UserStatusActive}
+	disabled := &model.User{ID: 8, Username: "bob", PasswordHash: hashStr, Status: model.UserStatusDisabled}
+
+	tests := []struct {
+		name     string
+		user     *model.User
+		username string
+		password string
+		wantErr  error
+	}{
+		{name: "认证成功", user: active, username: "alice", password: password},
+		{name: "用户不存在", user: nil, username: "nobody", password: password, wantErr: apperror.ErrInvalidCredentials},
+		{name: "密码错误", user: active, username: "alice", password: "wrong-password", wantErr: apperror.ErrInvalidCredentials},
+		{name: "账号已停用", user: disabled, username: "bob", password: password, wantErr: apperror.ErrInvalidCredentials},
+		{name: "用户名格式不合法", user: nil, username: "a", password: password, wantErr: apperror.ErrInvalidCredentials},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newMockUserRepository()
+			if tt.user != nil {
+				repo.users[tt.user.Username] = tt.user
+			}
+			svc := NewUserService(repo)
+
+			user, err := svc.Authenticate(context.Background(), tt.username, tt.password)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Nil(t, user, "失败时不能返回用户")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.user.ID, user.ID)
+		})
+	}
+}
+
+func TestUserService_UpdateProfile(t *testing.T) {
+	nickname := "新昵称"
+	empty := ""
+	avatar := "https://cdn.example.com/a.png"
+	longAvatar := strings.Repeat("a", 513)
+
+	tests := []struct {
+		name    string
+		input   UpdateProfileInput
+		wantErr error
+	}{
+		{name: "只改头像", input: UpdateProfileInput{AvatarURL: &avatar}},
+		{name: "只改昵称", input: UpdateProfileInput{Nickname: &nickname}},
+		{name: "昵称首尾空格被裁掉", input: UpdateProfileInput{Nickname: ptr("  新昵称  ")}},
+		{name: "清空头像", input: UpdateProfileInput{AvatarURL: &empty}},
+		{name: "两个字段都不传", input: UpdateProfileInput{}, wantErr: apperror.ErrNothingToUpdate},
+		{name: "昵称为空字符串", input: UpdateProfileInput{Nickname: ptr("")}, wantErr: apperror.ErrInvalidNickname},
+		{name: "头像 URL 过长", input: UpdateProfileInput{AvatarURL: &longAvatar}, wantErr: apperror.ErrInvalidAvatarURL},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newMockUserRepository()
+			repo.users["alice"] = &model.User{ID: 1, Username: "alice", Nickname: "旧昵称", Status: model.UserStatusActive}
+			svc := NewUserService(repo)
+
+			user, err := svc.UpdateProfile(context.Background(), 1, tt.input)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, user)
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

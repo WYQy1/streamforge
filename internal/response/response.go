@@ -6,8 +6,11 @@ const (
 	CodeOK            = 0
 	CodeInvalidParam  = 40001
 	CodeUnauthorized  = 40101
+	CodeNotFound      = 40401
 	CodeUsernameTaken = 40901
+	CodeRefreshRace   = 40902
 	CodeInternal      = 50000
+	CodeInvalidFollow = 40902
 )
 
 type Response struct {

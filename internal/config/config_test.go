@@ -7,6 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// 32 字节以上的测试密钥，满足 HS256 的最低强度要求。
+const validTestSecret = "streamforge-test-secret-key-0123456789"
+
 // 设置一套完整有效的环境变量，供测试复用。
 func setValidEnv(t *testing.T) {
 	t.Helper()
@@ -20,7 +23,7 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("MYSQL_PASSWORD", "test_password")
 	t.Setenv("MYSQL_DATABASE", "feed_system")
 
-	t.Setenv("JWT_SECRET", "test_secret")
+	t.Setenv("JWT_SECRET", validTestSecret)
 	t.Setenv("JWT_ACCESS_EXPIRE", "30m")
 	t.Setenv("JWT_REFRESH_EXPIRE", "168h")
 }
@@ -41,7 +44,7 @@ func TestLoadConfig(t *testing.T) {
 	require.Equal(t, "streamforge", cfg.MySQL.User)
 	require.Equal(t, "feed_system", cfg.MySQL.Database)
 
-	require.Equal(t, "test_secret", cfg.JWT.Secret)
+	require.Equal(t, validTestSecret, cfg.JWT.Secret)
 	require.Equal(t, 30*time.Minute, cfg.JWT.AccessExpire)
 	require.Equal(t, 168*time.Hour, cfg.JWT.RefreshExpire)
 }
@@ -107,7 +110,7 @@ func TestValidate(t *testing.T) {
 					Database: "feed_system",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  30 * time.Minute,
 					RefreshExpire: 168 * time.Hour,
 				},
@@ -124,7 +127,7 @@ func TestValidate(t *testing.T) {
 					Database: "feed_system",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  30 * time.Minute,
 					RefreshExpire: 168 * time.Hour,
 				},
@@ -140,7 +143,7 @@ func TestValidate(t *testing.T) {
 					Password: "test_password", Database: "feed_system",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  30 * time.Minute,
 					RefreshExpire: 168 * time.Hour,
 				},
@@ -156,7 +159,7 @@ func TestValidate(t *testing.T) {
 					User: "streamforge", Password: "test_password",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  30 * time.Minute,
 					RefreshExpire: 168 * time.Hour,
 				},
@@ -189,7 +192,7 @@ func TestValidate(t *testing.T) {
 					Database: "feed_system",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  0,
 					RefreshExpire: 168 * time.Hour,
 				},
@@ -206,9 +209,43 @@ func TestValidate(t *testing.T) {
 					Database: "feed_system",
 				},
 				JWT: JWTConfig{
-					Secret:        "test_secret",
+					Secret:        validTestSecret,
 					AccessExpire:  30 * time.Minute,
 					RefreshExpire: 30 * time.Minute,
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "jwt secret 太短",
+			config: Config{
+				App: AppConfig{Env: EnvTest, Port: 8080},
+				MySQL: MySQLConfig{
+					Host: "127.0.0.1", Port: 3306,
+					User: "streamforge", Password: "test_password",
+					Database: "feed_system",
+				},
+				JWT: JWTConfig{
+					Secret:        "test_secret",
+					AccessExpire:  30 * time.Minute,
+					RefreshExpire: 168 * time.Hour,
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "非法 APP_ENV",
+			config: Config{
+				App: AppConfig{Env: "prod", Port: 8080},
+				MySQL: MySQLConfig{
+					Host: "127.0.0.1", Port: 3306,
+					User: "streamforge", Password: "test_password",
+					Database: "feed_system",
+				},
+				JWT: JWTConfig{
+					Secret:        validTestSecret,
+					AccessExpire:  30 * time.Minute,
+					RefreshExpire: 168 * time.Hour,
 				},
 			},
 			wantErr: true,
@@ -226,4 +263,41 @@ func TestValidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadMySQLPoolDefaults(t *testing.T) {
+	setValidEnv(t)
+
+	cfg, err := Load()
+
+	require.NoError(t, err)
+	require.Equal(t, 25, cfg.MySQL.MaxOpenConns)
+	require.Equal(t, 10, cfg.MySQL.MaxIdleConns)
+	require.Equal(t, time.Hour, cfg.MySQL.ConnMaxLifetime)
+	require.Equal(t, 10*time.Minute, cfg.MySQL.ConnMaxIdleTime)
+	require.Equal(t, 5*time.Second, cfg.MySQL.ConnectTimeout)
+	require.Equal(t, 10*time.Second, cfg.MySQL.ReadTimeout)
+	require.Equal(t, 10*time.Second, cfg.MySQL.WriteTimeout)
+}
+
+func TestLoadMySQLPoolOverride(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("MYSQL_MAX_OPEN_CONNS", "100")
+	t.Setenv("MYSQL_READ_TIMEOUT", "3s")
+
+	cfg, err := Load()
+
+	require.NoError(t, err)
+	require.Equal(t, 100, cfg.MySQL.MaxOpenConns)
+	require.Equal(t, 3*time.Second, cfg.MySQL.ReadTimeout)
+}
+
+// 非法整数不能被静默当成默认值，否则 MYSQL_PORT=33o6 这类手误很难被发现。
+func TestLoadInvalidIntEnv(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("MYSQL_MAX_OPEN_CONNS", "abc")
+
+	_, err := Load()
+
+	require.Error(t, err)
 }

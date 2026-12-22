@@ -23,12 +23,16 @@ type stubUserService struct {
 	err  error
 }
 
-func (s stubUserService) Create(ctx context.Context, in service.CreateUserInput) (*model.User, error) {
+func (s stubUserService) GetByID(ctx context.Context, id uint64) (*model.User, error) {
+	return nil, nil
+}
+
+func (s stubUserService) UpdateProfile(ctx context.Context, id uint64, input service.UpdateProfileInput) (*model.User, error) {
 	return s.user, s.err
 }
 
-func (s stubUserService) Login(ctx context.Context, username string, password string) (service.LoginResult, error) {
-	return service.LoginResult{}, nil
+func (s stubUserService) Create(ctx context.Context, in service.CreateUserInput) (*model.User, error) {
+	return s.user, s.err
 }
 
 func TestUserHandler_Register(t *testing.T) {
