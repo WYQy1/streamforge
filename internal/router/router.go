@@ -10,17 +10,13 @@ import (
 	"github.com/WYQy1/streamforge/internal/middleware"
 )
 
-// UserHandler 是路由层真正用到的方法集。接口定义在消费方（router），
-// 而不是让 router 直接依赖 *handler.UserHandler 这个具体类型。
-// 收益：给路由层写测试时不必构造真实 handler 及其全部依赖；
-// 以后把 handler 换成另一个实现（比如加版本化 API）时 router 不用改。
+// UserHandler 是路由层真正用到的方法集。
 type UserHandler interface {
 	Register(c *gin.Context)
 	Me(c *gin.Context)
 	UpdateProfile(c *gin.Context)
 }
 
-// AuthHandler 负责凭证的签发与撤销，和 UserHandler 的职责不重叠。
 type AuthHandler interface {
 	Login(c *gin.Context)
 	Refresh(c *gin.Context)
@@ -31,6 +27,12 @@ type VideoHandler interface {
 	Create(c *gin.Context)
 	GetByID(c *gin.Context)
 	ListPublished(c *gin.Context)
+}
+
+type AdminVideoHandler interface {
+	ListPending(c *gin.Context)
+	Approve(c *gin.Context)
+	Reject(c *gin.Context)
 }
 
 type VideoLikeHandler interface {
@@ -51,10 +53,10 @@ type VideoCommentHandler interface {
 }
 
 type UserFollowHandler interface {
-    Follow(c *gin.Context)
-    Unfollow(c *gin.Context)
-    GetFollowing(c *gin.Context)
-    GetFollowers(c *gin.Context)
+	Follow(c *gin.Context)
+	Unfollow(c *gin.Context)
+	GetFollowing(c *gin.Context)
+	GetFollowers(c *gin.Context)
 }
 
 type Deps struct {
@@ -63,7 +65,10 @@ type Deps struct {
 	UserHandler          UserHandler
 	AuthHandler          AuthHandler
 	VideoHandler         VideoHandler
+	AdminVideoHandler    AdminVideoHandler
 	TokenManager         *auth.TokenManager
+	SessionValidator     middleware.SessionValidator
+	UserLoader           middleware.UserLoader
 	VideoLikeHandler     VideoLikeHandler
 	VideoFavoriteHandler VideoFavoriteHandler
 	VideoCommentHandler  VideoCommentHandler
@@ -79,33 +84,42 @@ func New(d Deps) *gin.Engine {
 	r.Use(gin.Logger(), gin.Recovery())
 
 	r.GET("/healthz", handler.Health(d.Ping))
+
 	v1 := r.Group("/api/v1")
 
 	// 公开路由
 	authGroup := v1.Group("/auth")
 	authGroup.POST("/register", d.UserHandler.Register)
 	authGroup.POST("/login", d.AuthHandler.Login)
-	// refresh 本身靠 refresh token 鉴权，不能再要求 access token（此时多半已过期）。
+	// Refresh 使用 Refresh Token 自身鉴权，不要求 Access Token。
 	authGroup.POST("/refresh", d.AuthHandler.Refresh)
+
 	videos := v1.Group("/videos")
 	videos.GET("", d.VideoHandler.ListPublished)
 	videos.GET("/:id", d.VideoHandler.GetByID)
 	videos.GET("/:id/comments", d.VideoCommentHandler.GetComments)
-	videos.GET("/comments/:id/replies", d.VideoCommentHandler.GetReplies)
+	videos.GET("/:id/comments/:comment_id/replies", d.VideoCommentHandler.GetReplies)
 
-	// 受保护路由
+	// 受保护路由：先验 token，再验会话，最后验账号状态。
+	// 账号被禁用后不等 access token 过期就立刻失效，靠的就是最后一层。
 	protected := v1.Group("")
 	protected.Use(middleware.AuthMiddleware(d.TokenManager))
+	protected.Use(middleware.SessionMiddleware(d.SessionValidator))
+	protected.Use(middleware.UserStatusMiddleware(d.UserLoader))
+
 	authGroupProtected := protected.Group("/auth")
 	authGroupProtected.POST("/logout", d.AuthHandler.Logout)
+
 	protectedVideos := protected.Group("/videos")
 	protectedVideos.POST("", d.VideoHandler.Create)
 	protectedVideos.POST("/:id/likes", d.VideoLikeHandler.Like)
 	protectedVideos.DELETE("/:id/likes", d.VideoLikeHandler.Unlike)
 	protectedVideos.POST("/:id/favorites", d.VideoFavoriteHandler.Favorite)
 	protectedVideos.DELETE("/:id/favorites", d.VideoFavoriteHandler.Unfavorite)
-	protectedVideos.POST("/comments", d.VideoCommentHandler.Create)
-	protectedVideos.DELETE("/comments/:id", d.VideoCommentHandler.Delete)
+	protectedVideos.POST("/:id/comments", d.VideoCommentHandler.Create)
+
+	comments := protected.Group("/comments")
+	comments.DELETE("/:id", d.VideoCommentHandler.Delete)
 
 	users := protected.Group("/users")
 	users.GET("/me", d.UserHandler.Me)
@@ -114,6 +128,13 @@ func New(d Deps) *gin.Engine {
 	users.DELETE("/:id/follow", d.UserFollowHandler.Unfollow)
 	users.GET("/following", d.UserFollowHandler.GetFollowing)
 	users.GET("/followers", d.UserFollowHandler.GetFollowers)
+
+	// 管理员路由：继承登录、Session 与账号状态校验，再进行管理员角色校验。
+	admin := protected.Group("/admin")
+	admin.Use(middleware.AdminMiddleware(d.UserLoader))
+	admin.GET("/videos/pending", d.AdminVideoHandler.ListPending)
+	admin.POST("/videos/:id/approve", d.AdminVideoHandler.Approve)
+	admin.POST("/videos/:id/reject", d.AdminVideoHandler.Reject)
 
 	return r
 }

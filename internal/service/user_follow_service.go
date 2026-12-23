@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/WYQy1/streamforge/internal/apperror"
+	"github.com/WYQy1/streamforge/internal/dto"
 	"github.com/WYQy1/streamforge/internal/model"
 	"github.com/WYQy1/streamforge/internal/pagination"
-	"github.com/WYQy1/streamforge/internal/repository"
 )
 
 type UserFollowRepository interface {
@@ -15,8 +15,8 @@ type UserFollowRepository interface {
 	Exists(ctx context.Context, followerID uint64, followeeID uint64) (bool, error)
 	CountByFollowerID(ctx context.Context, followerID uint64) (int64, error)
 	CountByFolloweeID(ctx context.Context, followeeID uint64) (int64, error)
-	GetFollowing(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[repository.FollowingItem], error)
-	GetFollowers(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[repository.FollowingItem], error)
+	GetFollowing(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error)
+	GetFollowers(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error)
 }
 
 type UserFollowService struct {
@@ -63,18 +63,18 @@ func (s *UserFollowService) Unfollow(ctx context.Context, followerID uint64, fol
 	return nil
 }
 
-func (s *UserFollowService) GetFollowing(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[repository.FollowingItem], error) {
+func (s *UserFollowService) GetFollowing(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error) {
 	page, err := s.followrepo.GetFollowing(ctx, userID, cursor, limit)
 	if err != nil {
-		return pagination.Page[repository.FollowingItem]{}, err
+		return pagination.Page[dto.FollowingItem]{}, err
 	}
 	return page, nil
 }
 
-func (s *UserFollowService) GetFollowers(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[repository.FollowingItem], error) {
+func (s *UserFollowService) GetFollowers(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error) {
 	page, err := s.followrepo.GetFollowers(ctx, userID, cursor, limit)
 	if err != nil {
-		return pagination.Page[repository.FollowingItem]{}, err
+		return pagination.Page[dto.FollowingItem]{}, err
 	}
 	return page, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/WYQy1/streamforge/internal/apperror"
+	"github.com/WYQy1/streamforge/internal/dto"
 	"github.com/WYQy1/streamforge/internal/model"
 	"github.com/WYQy1/streamforge/internal/pagination"
 	"gorm.io/gorm"
@@ -23,21 +24,22 @@ func (r *VideoCommentRepository) Create(ctx context.Context, tx *gorm.DB, commen
 }
 
 func (r *VideoCommentRepository) GetByID(ctx context.Context, id uint64) (*model.VideoComment, error) {
-	var video model.VideoComment
-	err := r.db.WithContext(ctx).First(&video, id).Error
+	var comment model.VideoComment
+	err := r.db.WithContext(ctx).First(&comment, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, apperror.ErrCommentNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &video, nil
+	return &comment, nil
 }
 
-func (r *VideoCommentRepository) Delete(ctx context.Context, tx *gorm.DB, commentID, userID uint64) error {
+// Delete 只做软删除，权限（评论作者 / 视频作者 / 管理员）由 service 判定后放行。
+func (r *VideoCommentRepository) Delete(ctx context.Context, tx *gorm.DB, commentID uint64) error {
 	result := tx.WithContext(ctx).
 		Model(&model.VideoComment{}).
-		Where("id = ? AND user_id = ? AND status = ?", commentID, userID, model.CommentStatusActive).
+		Where("id = ? AND status = ?", commentID, model.CommentStatusActive).
 		Updates(map[string]interface{}{"status": model.CommentStatusDeleted})
 	if result.Error != nil {
 		return result.Error
@@ -47,54 +49,64 @@ func (r *VideoCommentRepository) Delete(ctx context.Context, tx *gorm.DB, commen
 	}
 	return nil
 }
-func (r *VideoCommentRepository) GetComments(ctx context.Context, videoID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.VideoComment], error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	query := r.db.WithContext(ctx).Model(&model.VideoComment{}).Where("status = ? AND video_id=?  AND parent_id IS NULL", model.CommentStatusActive, videoID)
-	if cursor != nil {
-		query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))", cursor.CreatedAt, cursor.CreatedAt, cursor.ID)
-	}
-	comments := make([]model.VideoComment, 0, limit+1)
-	err := query.Order("created_at DESC, id DESC").Limit(limit + 1).Find(&comments).Error
-	if err != nil {
-		return pagination.Page[model.VideoComment]{}, err
-	}
-	page := pagination.Page[model.VideoComment]{
-		HasMore: len(comments) > limit,
-	}
-	if page.HasMore {
-		comments = comments[:limit]
-	}
-	page.Items = comments
-	if len(comments) > 0 {
-		lastComment := comments[len(comments)-1]
-		page.NextCursor = &pagination.Cursor{CreatedAt: lastComment.CreatedAt, ID: lastComment.ID}
-	}
-	return page, nil
+
+// DeleteRepliesByParentID 软删除某条顶层评论下的全部活跃回复，返回被删除的条数。
+func (r *VideoCommentRepository) DeleteRepliesByParentID(ctx context.Context, tx *gorm.DB, parentID uint64) (int64, error) {
+	result := tx.WithContext(ctx).
+		Model(&model.VideoComment{}).
+		Where("parent_id = ? AND status = ?", parentID, model.CommentStatusActive).
+		Updates(map[string]interface{}{"status": model.CommentStatusDeleted})
+	return result.RowsAffected, result.Error
 }
 
-func (r *VideoCommentRepository) GetReplies(ctx context.Context, parentID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.VideoComment], error) {
-	if limit <= 0 {
-		limit = 20
+const commentItemSelect = "c.id, c.video_id, c.parent_id, c.user_id, c.content, c.created_at, c.updated_at, " +
+	"u.nickname AS author_nickname, u.avatar_url AS author_avatar_url"
+
+// GetItemByID 按评论 ID 取对外结构（含作者昵称头像），用于创建成功后直接返回给客户端。
+func (r *VideoCommentRepository) GetItemByID(ctx context.Context, id uint64) (dto.CommentItem, error) {
+	var item dto.CommentItem
+	err := r.db.WithContext(ctx).
+		Table("video_comments AS c").
+		Select(commentItemSelect).
+		Joins("JOIN users AS u ON u.id = c.user_id").
+		Where("c.id = ?", id).
+		Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return dto.CommentItem{}, apperror.ErrCommentNotFound
 	}
-	query := r.db.WithContext(ctx).Model(&model.VideoComment{}).
-		Where("status = ? AND parent_id = ?", model.CommentStatusActive, parentID)
-	if cursor != nil {
-		query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))", cursor.CreatedAt, cursor.CreatedAt, cursor.ID)
+	if err != nil {
+		return dto.CommentItem{}, err
 	}
-	comments := make([]model.VideoComment, 0, limit+1)
-	if err := query.Order("created_at DESC, id DESC").Limit(limit + 1).Find(&comments).Error; err != nil {
-		return pagination.Page[model.VideoComment]{}, err
+	return item, nil
+}
+
+func (r *VideoCommentRepository) GetComments(ctx context.Context, videoID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.CommentItem], error) {
+	// 顶层评论是最新在前。
+	return r.listCommentItems(ctx, cursor, limit, keysetDesc, func(q *gorm.DB) *gorm.DB {
+		return q.Where("c.status = ? AND c.video_id = ? AND c.parent_id IS NULL", model.CommentStatusActive, videoID)
+	})
+}
+
+func (r *VideoCommentRepository) GetReplies(ctx context.Context, parentID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.CommentItem], error) {
+	// 回复按对话顺序正序读，旧的在前。
+	return r.listCommentItems(ctx, cursor, limit, keysetAsc, func(q *gorm.DB) *gorm.DB {
+		return q.Where("c.status = ? AND c.parent_id = ?", model.CommentStatusActive, parentID)
+	})
+}
+
+// listCommentItems 只负责公共的取列、关联作者和分页，筛选条件由调用方通过 scope 传入。
+func (r *VideoCommentRepository) listCommentItems(ctx context.Context, cursor *pagination.Cursor, limit int, order keysetOrder, scope func(*gorm.DB) *gorm.DB) (pagination.Page[dto.CommentItem], error) {
+	limit = normalizeLimit(limit)
+	query := r.db.WithContext(ctx).Table("video_comments AS c").
+		Select(commentItemSelect).
+		Joins("JOIN users AS u ON u.id = c.user_id")
+	query = applyKeyset(scope(query), "c.created_at", "c.id", cursor, order)
+
+	items := make([]dto.CommentItem, 0, limit+1)
+	if err := query.Limit(limit + 1).Scan(&items).Error; err != nil {
+		return pagination.Page[dto.CommentItem]{}, err
 	}
-	page := pagination.Page[model.VideoComment]{HasMore: len(comments) > limit}
-	if page.HasMore {
-		comments = comments[:limit]
-	}
-	page.Items = comments
-	if len(comments) > 0 {
-		lastComment := comments[len(comments)-1]
-		page.NextCursor = &pagination.Cursor{CreatedAt: lastComment.CreatedAt, ID: lastComment.ID}
-	}
-	return page, nil
+	return buildPage(items, limit, func(item dto.CommentItem) pagination.Cursor {
+		return pagination.Cursor{CreatedAt: item.CreatedAt, ID: item.ID}
+	}), nil
 }

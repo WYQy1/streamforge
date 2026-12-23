@@ -9,7 +9,10 @@
 # 客户端自动探测：WSL 里通常只有 Windows 侧装的 mysql.exe，Linux 侧不一定有 client。
 # 两条路径都试，取先找到的那个；也可以用 make db-init MYSQL=/path/to/mysql 覆盖。
 MYSQL          ?= $(shell command -v mysql 2>/dev/null || echo "/mnt/c/Program Files/MySQL/MySQL Server 8.4/bin/mysql.exe")
-MYSQL_HOST     ?= 127.0.0.1
+# 库的地址。库跑在 Windows 侧、客户端在 WSL 时，WSL 的 127.0.0.1 指向 WSL 自己，
+# 这里默认取 WSL 的默认网关（即 Windows 宿主）；库就在本机时用 make db-init MYSQL_HOST=127.0.0.1 覆盖。
+WSL_HOST       := $(shell ip route 2>/dev/null | awk '/^default/ {print $$3; exit}')
+MYSQL_HOST     ?= $(if $(WSL_HOST),$(WSL_HOST),127.0.0.1)
 MYSQL_PORT     ?= 3306
 MYSQL_USER     ?= root
 MYSQL_PASSWORD ?=
@@ -22,7 +25,7 @@ CONN := -h$(MYSQL_HOST) -P$(MYSQL_PORT) -u$(MYSQL_USER) $(if $(MYSQL_PASSWORD),-
 .PHONY: help db-init db-down
 
 help:
-> @echo "make db-init   按顺序执行 $(MIGRATIONS)/*.up.sql（幂等，可在新机器上从零建库）"
+> @echo "make db-init   按顺序执行 $(MIGRATIONS)/*.up.sql（从零建库；0001 之后是 ALTER，不可重复执行）"
 > @echo "make db-down   按相反顺序执行 $(MIGRATIONS)/*.down.sql（会删表，仅本地用）"
 > @echo "变量：MYSQL MYSQL_USER MYSQL_PASSWORD MYSQL_HOST MYSQL_PORT DB"
 > @echo "当前客户端：$(MYSQL)"

@@ -1,0 +1,1 @@
+DROP INDEX idx_follower_created ON user_follows;

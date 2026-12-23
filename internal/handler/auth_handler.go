@@ -2,13 +2,11 @@ package handler
 
 import (
 	"context"
-	"errors"
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/WYQy1/streamforge/internal/apperror"
+	"github.com/WYQy1/streamforge/internal/dto"
 	"github.com/WYQy1/streamforge/internal/model"
 	"github.com/WYQy1/streamforge/internal/response"
 	"github.com/WYQy1/streamforge/internal/service"
@@ -41,21 +39,8 @@ type loginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
-type loginResponse struct {
-	User         userResponse `json:"user"`
-	AccessToken  string       `json:"access_token"`
-	RefreshToken string       `json:"refresh_token"`
-	ExpiresIn    int          `json:"expires_in"`
-}
-
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required"`
-}
-
-type refreshResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int    `json:"expires_in"`
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -66,24 +51,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	user, err := h.users.Authenticate(c.Request.Context(), req.Username, req.Password)
-	if errors.Is(err, apperror.ErrInvalidCredentials) {
-		response.Fail(c, http.StatusUnauthorized, response.CodeInvalidParam, "bad login")
-		return
-	}
 	if err != nil {
-		log.Printf("login failed: %v", err)
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternal, "internal server error")
+		response.ResponseError(c, err)
 		return
 	}
 
 	pair, err := h.sessions.Issue(c.Request.Context(), user.ID)
 	if err != nil {
-		log.Printf("issue session failed: %v", err)
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternal, "internal server error")
+		response.ResponseError(c, err)
 		return
 	}
 
-	response.Ok(c, http.StatusOK, loginResponse{
+	response.Ok(c, http.StatusOK, dto.LoginResponse{
 		User:         toUserResponse(user),
 		AccessToken:  pair.AccessToken,
 		RefreshToken: pair.RefreshToken,
@@ -97,24 +76,12 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		response.Fail(c, http.StatusBadRequest, response.CodeInvalidParam, "refresh_token is required")
 		return
 	}
-
 	pair, err := h.sessions.Refresh(c.Request.Context(), req.RefreshToken)
-	switch {
-	case errors.Is(err, apperror.ErrInvalidRefreshToken):
-		// 不存在/过期/已撤销/重用 对外统一同一个响应，避免成为探测接口。
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "invalid refresh token")
-		return
-	case errors.Is(err, apperror.ErrRefreshRace):
-		// 并发刷新：客户端应带着已更新的 token 重试一次。
-		response.Fail(c, http.StatusConflict, response.CodeRefreshRace, "refresh token rotated, retry")
-		return
-	case err != nil:
-		log.Printf("refresh failed: %v", err)
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternal, "internal server error")
+	if err != nil {
+		response.ResponseError(c, err)
 		return
 	}
-
-	response.Ok(c, http.StatusOK, refreshResponse{
+	response.Ok(c, http.StatusOK, dto.RefreshResponse{
 		AccessToken:  pair.AccessToken,
 		RefreshToken: pair.RefreshToken,
 		ExpiresIn:    pair.ExpiresIn,
@@ -122,30 +89,25 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
-	userID, ok := getCurrentUserID(c)
+	userID, ok := requireUserID(c)
 	if !ok {
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "invalid token")
 		return
 	}
-
 	if c.Query("all") == "true" {
 		if err := h.sessions.LogoutAll(c.Request.Context(), userID); err != nil {
-			log.Printf("logout all failed: %v", err)
-			response.Fail(c, http.StatusInternalServerError, response.CodeInternal, "internal server error")
+			response.ResponseError(c, err)
 			return
 		}
 		response.Ok(c, http.StatusOK, gin.H{"message": "logged out from all devices"})
 		return
 	}
-
 	sessionID, ok := getCurrentSessionID(c)
 	if !ok {
 		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "invalid token")
 		return
 	}
 	if err := h.sessions.Logout(c.Request.Context(), sessionID); err != nil {
-		log.Printf("logout failed: %v", err)
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternal, "internal server error")
+		response.ResponseError(c, err)
 		return
 	}
 	response.Ok(c, http.StatusOK, gin.H{"message": "logged out"})

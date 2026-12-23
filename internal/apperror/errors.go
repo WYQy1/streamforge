@@ -22,22 +22,29 @@ var (
 	ErrRefreshRace         = errors.New("refresh token rotated concurrently")
 	ErrSessionNotFound     = errors.New("session not found")
 
-	ErrInvalidVideo         = errors.New("invalid video")
-	ErrVideoNotFound        = errors.New("video not found")
-	ErrVideoUnavailable     = errors.New("video is not available")
+	ErrInvalidVideo     = errors.New("invalid video")
+	ErrVideoNotFound    = errors.New("video not found")
+	ErrVideoUnavailable = errors.New("video is not available")
+	// ErrVideoNotPending 专供审核状态流转使用：视频当前不是待审核状态。
+	ErrVideoNotPending      = errors.New("video is not pending")
 	ErrInvalidVideoTitle    = errors.New("invalid video title")
 	ErrInvalidVideoURL      = errors.New("invalid video url")
+	ErrInvalidCoverURL      = errors.New("invalid cover url")
 	ErrInvalidVideoDuration = errors.New("invalid video duration")
+	ErrInvalidRejectReason  = errors.New("invalid reject reason: must be at most 255 characters")
 
 	ErrDuplicateLike     = errors.New("video already liked")
 	ErrDuplicateFavorite = errors.New("video already favorited")
 
-	ErrCommentNotFound = errors.New("video already commented")
-	ErrInvalidComment  = errors.New("comment empty")
-	ErrCommentToLong   = errors.New("comment too long")
+	ErrCommentNotFound = errors.New("comment not found")
+	ErrInvalidComment  = errors.New("invalid comment")
+	ErrCommentTooLong  = errors.New("comment too long")
 
 	ErrCannotFollowYourself = errors.New("cannot follow yourself")
 	ErrAlreadyFollowing     = errors.New("already following")
+
+	// ErrForbidden 表示"身份合法但没有权限操作这个资源"（例如删别人的评论）。
+	ErrForbidden = errors.New("forbidden")
 )
 
 func IsDuplicateKeyError(err error) bool {

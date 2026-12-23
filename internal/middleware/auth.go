@@ -31,7 +31,6 @@ func AuthMiddleware(tm *auth.TokenManager) gin.HandlerFunc {
 			return
 		}
 		c.Set("user_id", claims.UserID)
-		// sid 即会话 family_id：普通接口不查库，敏感接口/登出用它定位会话。
 		c.Set("session_id", claims.SessionID)
 		c.Next()
 	}

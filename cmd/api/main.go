@@ -24,11 +24,14 @@ import (
 func main() {
 	// 编译期接口断言
 	var _ router.UserHandler = (*handler.UserHandler)(nil)
+	var _ router.AuthHandler = (*handler.AuthHandler)(nil)
 	var _ router.VideoHandler = (*handler.VideoHandler)(nil)
+	var _ router.AdminVideoHandler = (*handler.AdminVideoHandler)(nil)
 	var _ router.VideoLikeHandler = (*handler.VideoLikeHandler)(nil)
 	var _ router.VideoFavoriteHandler = (*handler.VideoFavoriteHandler)(nil)
 	var _ router.VideoCommentHandler = (*handler.VideoCommentHandler)(nil)
 	var _ router.UserFollowHandler = (*handler.UserFollowHandler)(nil)
+
 	if err := run(); err != nil {
 		log.Fatalf("api exited with error: %v", err)
 	}
@@ -50,8 +53,13 @@ func run() error {
 		return fmt.Errorf("get sql.DB: %w", err)
 	}
 	defer func() { _ = sqlDB.Close() }()
+
 	// 3. 初始化基础组件
 	tokenManager := auth.NewTokenManager(cfg.JWT.Secret, cfg.JWT.AccessExpire)
+	refreshCipher, err := auth.NewRefreshTokenCipher(cfg.RefreshEncryption.Key)
+	if err != nil {
+		return fmt.Errorf("init refresh token cipher: %w", err)
+	}
 	txManager := database.NewTransactionManager(db)
 	// 4. 初始化 Repository
 	userRepo := repository.NewUserRepository(db)
@@ -67,17 +75,19 @@ func run() error {
 	sessionSvc := service.NewSessionService(
 		sessionRepo,
 		tokenManager,
+		refreshCipher,
 		clock.System(),
 		cfg.JWT.RefreshExpire,
 		cfg.JWT.RefreshRotateGrace,
 	)
-	likeSvc := service.NewVideoLikeService(videoLikeRepo, videoRepo, txManager, videoRepo)
-	favoriteSvc := service.NewVideoFavoriteService(favoriteRepo, videoRepo, txManager, videoRepo)
-	videoCommentSvc := service.NewVideoCommentService(db, videoCommentRepo, videoRepo)
+	likeSvc := service.NewVideoLikeService(videoLikeRepo, videoRepo, txManager)
+	favoriteSvc := service.NewVideoFavoriteService(favoriteRepo, videoRepo, txManager)
+	videoCommentSvc := service.NewVideoCommentService(txManager, videoCommentRepo, videoRepo, userRepo)
 	userFollowSvc := service.NewUserFollowService(userFollowRepo, userRepo)
 	// 6. 初始化 Handler
 	userHandler := handler.NewUserHandler(userSvc)
 	videoHandler := handler.NewVideoHandler(videoSvc)
+	adminVideoHandler := handler.NewAdminVideoHandler(videoSvc)
 	authHandler := handler.NewAuthHandler(userSvc, sessionSvc)
 	videoLikeHandler := handler.NewVideoLikeHandler(likeSvc)
 	favoriteHandler := handler.NewVideoFavoriteHandler(favoriteSvc)
@@ -90,17 +100,23 @@ func run() error {
 		UserHandler:          userHandler,
 		AuthHandler:          authHandler,
 		VideoHandler:         videoHandler,
+		AdminVideoHandler:    adminVideoHandler,
 		VideoLikeHandler:     videoLikeHandler,
 		VideoFavoriteHandler: favoriteHandler,
 		VideoCommentHandler:  videoCommentHandler,
-		TokenManager:         tokenManager,
 		UserFollowHandler:    userFollowHandler,
+		TokenManager:         tokenManager,
+		SessionValidator:     sessionRepo,
+		UserLoader:           userRepo,
 	})
 	// 8. 启动 HTTP Server
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.App.Port),
 		Handler:           engine,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

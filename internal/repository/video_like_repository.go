@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"errors"
 
 	"github.com/WYQy1/streamforge/internal/apperror"
 	"github.com/WYQy1/streamforge/internal/model"
@@ -35,16 +34,4 @@ func (r *VideoLikeRepository) Delete(ctx context.Context, tx *gorm.DB, userID ui
 		return 0, result.Error
 	}
 	return result.RowsAffected, nil
-}
-
-func (r *VideoLikeRepository) Exists(ctx context.Context, userID uint64, videoID uint64) (bool, error) {
-	var videoLike model.VideoLike
-	err := r.db.WithContext(ctx).Where("user_id=? AND video_id=?", userID, videoID).First(&videoLike).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
 }

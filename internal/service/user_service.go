@@ -114,10 +114,6 @@ func (s *UserService) Authenticate(ctx context.Context, username, password strin
 	return user, nil
 }
 
-func (s *UserService) GetByID(ctx context.Context, id uint64) (*model.User, error) {
-	return s.repo.GetByID(ctx, id)
-}
-
 func (s *UserService) GetMe(ctx context.Context, userID uint64) (*UserMe, error) {
 	user, err := s.repo.GetByID(ctx, userID)
 	if err != nil {

@@ -1,0 +1,2 @@
+ALTER TABLE user_sessions
+DROP COLUMN rotated_to_token_ciphertext;

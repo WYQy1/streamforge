@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"strconv"
@@ -18,9 +19,10 @@ const (
 )
 
 type Config struct {
-	App   AppConfig
-	MySQL MySQLConfig
-	JWT   JWTConfig
+	App               AppConfig
+	MySQL             MySQLConfig
+	JWT               JWTConfig
+	RefreshEncryption RefreshEncryptionConfig
 }
 
 type AppConfig struct {
@@ -41,7 +43,7 @@ type MySQLConfig struct {
 	ConnMaxLifetime time.Duration
 	ConnMaxIdleTime time.Duration
 
-	// 网络超时：缺这几项时，网络抖动会让建连和读写挂在 TCP 层直到系统级超时。
+	// 网络超时。
 	ConnectTimeout time.Duration
 	ReadTimeout    time.Duration
 	WriteTimeout   time.Duration
@@ -51,24 +53,24 @@ type JWTConfig struct {
 	Secret        string
 	AccessExpire  time.Duration
 	RefreshExpire time.Duration
-	// RefreshRotateGrace 是轮换宽限期：并发刷新时，刚被换掉的旧 token 在这段时间内
-	// 只返回"请重试"，不判为泄露；超过它再用旧 token 就撤销整条会话。
+	// RefreshRotateGrace 是轮换宽限期。
 	RefreshRotateGrace time.Duration
+}
+
+type RefreshEncryptionConfig struct {
+	Key []byte
 }
 
 func Load() (*Config, error) {
 	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("failed to load .env file: %w", err)
 	}
-
 	cfg := &Config{}
 	var err error
-
 	cfg.App.Env = getEnv("APP_ENV", "development")
 	if cfg.App.Port, err = envInt("APP_PORT", 8080); err != nil {
 		return nil, err
 	}
-
 	cfg.MySQL.Host = getEnv("MYSQL_HOST", "127.0.0.1")
 	if cfg.MySQL.Port, err = envInt("MYSQL_PORT", 3306); err != nil {
 		return nil, err
@@ -110,6 +112,15 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	rawKey := os.Getenv("REFRESH_ENCRYPTION_KEY")
+	if rawKey == "" {
+		return nil, fmt.Errorf("REFRESH_ENCRYPTION_KEY 未配置")
+	}
+	cfg.RefreshEncryption.Key, err = base64.StdEncoding.DecodeString(rawKey)
+	if err != nil {
+		return nil, fmt.Errorf("REFRESH_ENCRYPTION_KEY 必须是合法的 Base64: %w", err)
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -131,7 +142,7 @@ func (c *Config) Validate() error {
 	if c.MySQL.User == "" || c.MySQL.Password == "" {
 		return fmt.Errorf("MySQL用户名或密码错误")
 	}
-	// HS256 的安全性完全依赖密钥长度：256 位 = 32 字节，短于此可被离线暴力破解。
+	// HS256 的安全性完全依赖密钥长度：256 位 = 32 字节。
 	if len(c.JWT.Secret) < 32 {
 		return fmt.Errorf("JWT_SECRET 至少 32 字节（当前 %d 字节）", len(c.JWT.Secret))
 	}
@@ -141,9 +152,11 @@ func (c *Config) Validate() error {
 	if c.JWT.RefreshExpire <= 0 || c.JWT.RefreshExpire <= c.JWT.AccessExpire {
 		return fmt.Errorf("RefreshExpire 必须大于0且RefreshExpire必须大于AccessExpire")
 	}
-	// 允许为 0（由 service 兜底 10s），但不允许负数。
 	if c.JWT.RefreshRotateGrace < 0 {
 		return fmt.Errorf("JWT_REFRESH_ROTATE_GRACE 不能为负数")
+	}
+	if len(c.RefreshEncryption.Key) != 32 {
+		return fmt.Errorf("REFRESH_ENCRYPTION_KEY 解码后必须为 32 字节，当前 %d 字节", len(c.RefreshEncryption.Key))
 	}
 	return nil
 }
@@ -156,7 +169,6 @@ func getEnv(key, def string) string {
 }
 
 // envInt 读取整数环境变量：为空用默认值，非法直接报错。
-// 不静默回落到默认值，否则 MYSQL_PORT=33o6 这类手误会被悄悄吃掉。
 func envInt(key string, def int) (int, error) {
 	raw := os.Getenv(key)
 	if raw == "" {

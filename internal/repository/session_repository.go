@@ -38,13 +38,17 @@ func (r *SessionRepository) GetByTokenHash(ctx context.Context, hash string) (*m
 	return &s, nil
 }
 
-// Rotate 在同一事务里把旧凭证标记为已轮换，并插入新凭证。
-// 旧行的 token_hash 必须保留：重用检测靠"按旧哈希能查到一行且它已 rotated"。
-// 条件更新 rotated_at IS NULL 是乐观锁：并发刷新时只有一个请求能改到这一行。
-func (r *SessionRepository) Rotate(ctx context.Context, oldID uint64, replacement *model.UserSession) (bool, error) {
+// Rotate 在同一事务中标记旧凭证已轮换，并插入新凭证。
+// 旧行保留 token_hash，用于检测 Refresh Token 重用。
+// 同时保存新 Refresh Token 的密文，以支持宽限期内的幂等恢复。
+func (r *SessionRepository) Rotate(ctx context.Context, oldID uint64, ciphertext string, replacement *model.UserSession) (bool, error) {
+	if ciphertext == "" || replacement == nil {
+		return false, errors.New("invalid session rotation data")
+	}
 	rotated := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.UserSession{}).Where("id = ? AND rotated_at IS NULL", oldID).Updates(map[string]any{"rotated_at": replacement.CreatedAt, "last_used_at": replacement.CreatedAt})
+		res := tx.Model(&model.UserSession{}).Where("id = ? AND rotated_at IS NULL AND revoked_at IS NULL", oldID).
+			Updates(map[string]any{"rotated_at": replacement.CreatedAt, "last_used_at": replacement.CreatedAt, "rotated_to_token_ciphertext": ciphertext})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -64,25 +68,19 @@ func (r *SessionRepository) Rotate(ctx context.Context, oldID uint64, replacemen
 }
 
 func (r *SessionRepository) RevokeFamily(ctx context.Context, familyID string, now time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).Model(&model.UserSession{}).
-		Where("family_id = ? AND revoked_at IS NULL", familyID).
-		Updates(map[string]any{"revoked_at": now})
+	res := r.db.WithContext(ctx).Model(&model.UserSession{}).Where("family_id = ? AND revoked_at IS NULL", familyID).Updates(map[string]any{"revoked_at": now})
 	return res.RowsAffected, res.Error
 }
 
 func (r *SessionRepository) RevokeByUserID(ctx context.Context, userID uint64, now time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).Model(&model.UserSession{}).
-		Where("user_id = ? AND revoked_at IS NULL", userID).
-		Updates(map[string]any{"revoked_at": now})
+	res := r.db.WithContext(ctx).Model(&model.UserSession{}).Where("user_id = ? AND revoked_at IS NULL", userID).Updates(map[string]any{"revoked_at": now})
 	return res.RowsAffected, res.Error
 }
 
 // IsFamilyActive 供敏感接口校验：会话是否仍然有效。
 func (r *SessionRepository) IsFamilyActive(ctx context.Context, familyID string, now time.Time) (bool, error) {
 	var count int64
-	err := r.db.WithContext(ctx).Model(&model.UserSession{}).
-		Where("family_id = ? AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?", familyID, now).
-		Count(&count).Error
+	err := r.db.WithContext(ctx).Model(&model.UserSession{}).Where("family_id = ? AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?", familyID, now).Count(&count).Error
 	if err != nil {
 		return false, err
 	}
