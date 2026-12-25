@@ -34,6 +34,7 @@ type registerRequest struct {
 type updateProfileRequest struct {
 	Nickname  *string `json:"nickname"`
 	AvatarURL *string `json:"avatar_url"`
+	Bio       *string `json:"bio"`
 }
 
 func NewUserHandler(svc UserService) *UserHandler {
@@ -97,6 +98,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	user, err := h.svc.UpdateProfile(c.Request.Context(), userID, service.UpdateProfileInput{
 		Nickname:  req.Nickname,
 		AvatarURL: req.AvatarURL,
+		Bio:       req.Bio,
 	})
 	if err != nil {
 		response.ResponseError(c, err)
@@ -106,7 +108,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 }
 
 func toUserResponse(u *model.User) dto.UserResponse {
-	return dto.UserResponse{ID: u.ID, Username: u.Username, Nickname: u.Nickname, AvatarURL: u.AvatarURL, CreatedAt: u.CreatedAt}
+	return dto.UserResponse{ID: u.ID, Username: u.Username, Nickname: u.Nickname, AvatarURL: u.AvatarURL, Bio: u.Bio, CreatedAt: u.CreatedAt}
 }
 
 func toUserMeResponse(data *service.UserMe) dto.UserMeResponse {
@@ -123,5 +125,6 @@ func toUserProfileResponse(data *service.UserProfile) dto.UserProfileResponse {
 		FollowingCount: data.FollowingCount,
 		FollowersCount: data.FollowersCount,
 		VideoCount:     data.VideoCount,
+		TotalLikes:     data.TotalLikes,
 	}
 }

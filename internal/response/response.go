@@ -110,6 +110,8 @@ func ResponseError(c *gin.Context, err error) {
 		Fail(c, http.StatusBadRequest, CodeInvalidParam, "nothing to update")
 	case errors.Is(err, apperror.ErrInvalidAvatarURL):
 		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid avatar url")
+	case errors.Is(err, apperror.ErrInvalidBio):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid bio: at most 200 characters")
 
 	case errors.Is(err, apperror.ErrInvalidVideo):
 		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid video")

@@ -57,8 +57,12 @@ func (r *UserRepository) GetByUsername(ctx context.Context, username string) (*m
 	return &user, nil
 }
 
-func (r *UserRepository) UpdateProfile(ctx context.Context, id uint64, nickname *string, avatarURL *string) (*model.User, error) {
-	updates := make(map[string]any, 2)
+func (r *UserRepository) UpdatePassword(ctx context.Context, id uint64, passwordHash string) error {
+	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).Update("password_hash", passwordHash).Error
+}
+
+func (r *UserRepository) UpdateProfile(ctx context.Context, id uint64, nickname *string, avatarURL *string, bio *string) (*model.User, error) {
+	updates := make(map[string]any, 3)
 	if nickname != nil {
 		updates["nickname"] = *nickname
 	}
@@ -68,6 +72,9 @@ func (r *UserRepository) UpdateProfile(ctx context.Context, id uint64, nickname 
 		} else {
 			updates["avatar_url"] = *avatarURL
 		}
+	}
+	if bio != nil {
+		updates["bio"] = *bio
 	}
 	if len(updates) == 0 {
 		return nil, apperror.ErrNothingToUpdate

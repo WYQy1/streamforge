@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -11,7 +12,10 @@ import (
 	"github.com/WYQy1/streamforge/internal/middleware"
 )
 
-const maxRequestBodyBytes = 1 << 20 // 1MB
+const (
+	maxRequestBodyBytes = 1 << 20 // JSON 请求体最大 1MB（图片上传路由单独限 10MB 文件）
+	uploadPathPrefix    = "/api/v1/uploads/"
+)
 
 type Deps struct {
 	Env                  string
@@ -28,6 +32,7 @@ type Deps struct {
 	VideoCommentHandler  *handler.VideoCommentHandler
 	UserFollowHandler    *handler.UserFollowHandler
 	TagHandler           *handler.TagHandler
+	UploadHandler        *handler.UploadHandler
 }
 
 func New(d Deps) *gin.Engine {
@@ -39,11 +44,18 @@ func New(d Deps) *gin.Engine {
 	// 后续如果挂在 Nginx 后面，再显式配置可信代理网段。
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Logger(), gin.Recovery())
-	// 限制请求体大小，防止超大 JSON 请求耗尽内存；本服务不承接文件上传。
+	// 限制 JSON 请求体大小，防止超大请求耗尽内存；图片上传接口在自身 Handler 内按图片上限限流。
 	r.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, uploadPathPrefix) {
+			c.Next()
+			return
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
 		c.Next()
 	})
+
+	// 本地图片上传目录静态访问；文件写入由上传接口完成。
+	r.Static("/uploads", "uploads")
 
 	r.GET("/healthz", handler.Health(d.Ping))
 
@@ -97,6 +109,7 @@ func New(d Deps) *gin.Engine {
 	users := protected.Group("/users")
 	users.GET("/me", d.UserHandler.Me)
 	users.PUT("/me", d.UserHandler.UpdateProfile)
+	users.PUT("/me/password", d.AuthHandler.ChangePassword)
 	users.POST("/:id/follow", d.UserFollowHandler.Follow)
 	users.DELETE("/:id/follow", d.UserFollowHandler.Unfollow)
 	users.GET("/following", d.UserFollowHandler.GetFollowing)
@@ -105,6 +118,8 @@ func New(d Deps) *gin.Engine {
 	users.GET("/me/deleted-videos", d.VideoHandler.ListDeleted)
 	users.GET("/me/likes", d.VideoLikeHandler.ListLikedVideos)
 	users.GET("/me/favorites", d.VideoFavoriteHandler.ListFavoritedVideos)
+
+	protected.POST("/uploads/images", d.UploadHandler.UploadImage)
 
 	protectedFeed := protected.Group("/feed")
 	protectedFeed.GET("/following", d.VideoHandler.ListFollowing)

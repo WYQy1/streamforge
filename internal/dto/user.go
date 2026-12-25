@@ -7,6 +7,7 @@ type UserResponse struct {
 	Username  string    `json:"username"`
 	Nickname  string    `json:"nickname"`
 	AvatarURL *string   `json:"avatar_url"`
+	Bio       string    `json:"bio"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -24,4 +25,5 @@ type UserProfileResponse struct {
 	FollowingCount int64 `json:"following_count"`
 	FollowersCount int64 `json:"followers_count"`
 	VideoCount     int64 `json:"video_count"`
+	TotalLikes     int64 `json:"total_likes"`
 }

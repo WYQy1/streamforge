@@ -16,6 +16,7 @@ import (
 // SessionIssuer 由 SessionService 实现：负责签发与撤销凭证。
 type Authenticator interface {
 	Authenticate(ctx context.Context, username, password string) (*model.User, error)
+	ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error
 }
 
 type SessionIssuer interface {
@@ -111,4 +112,31 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 	response.Ok(c, http.StatusOK, gin.H{"message": "logged out"})
+}
+
+type changePasswordRequest struct {
+	OldPassword string `json:"old_password"`
+	NewPassword string `json:"new_password"`
+}
+
+// ChangePassword 改密成功后撤销全部会话（含当前设备），强制客户端用新密码重新登录。
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+	var req changePasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, http.StatusBadRequest, response.CodeInvalidParam, "invalid request")
+		return
+	}
+	if err := h.users.ChangePassword(c.Request.Context(), userID, req.OldPassword, req.NewPassword); err != nil {
+		response.ResponseError(c, err)
+		return
+	}
+	if err := h.sessions.LogoutAll(c.Request.Context(), userID); err != nil {
+		response.ResponseError(c, err)
+		return
+	}
+	response.Ok(c, http.StatusOK, gin.H{"message": "password updated, please login again"})
 }

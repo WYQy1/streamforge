@@ -87,6 +87,7 @@ func run() error {
 	videoCommentHandler := handler.NewVideoCommentHandler(videoCommentSvc)
 	userFollowHandler := handler.NewUserFollowHandler(userFollowSvc)
 	tagHandler := handler.NewTagHandler(tagSvc)
+	uploadHandler := handler.NewUploadHandler()
 	// 7. 初始化 Router
 	engine := router.New(router.Deps{
 		Env:                  cfg.App.Env,
@@ -103,6 +104,7 @@ func run() error {
 		SessionValidator:     sessionRepo,
 		UserLoader:           userRepo,
 		TagHandler:           tagHandler,
+		UploadHandler:        uploadHandler,
 	})
 	// 监听信号放到启动任务之前，后台任务和 HTTP 服务共用同一个生命周期。
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

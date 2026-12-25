@@ -16,6 +16,7 @@ var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrNothingToUpdate    = errors.New("nothing to update")
 	ErrInvalidAvatarURL   = errors.New("invalid avatar url: must be at most 512 bytes")
+	ErrInvalidBio         = errors.New("invalid bio: must be at most 200 characters")
 
 	// 会话相关。对外统一表现为 401，具体原因只进日志。
 	ErrInvalidRefreshToken = errors.New("invalid refresh token")

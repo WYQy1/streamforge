@@ -28,7 +28,8 @@ type UserRepository interface {
 	Create(ctx context.Context, user *model.User) error
 	GetByID(ctx context.Context, id uint64) (*model.User, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
-	UpdateProfile(ctx context.Context, id uint64, nickname *string, avatarURL *string) (*model.User, error)
+	UpdateProfile(ctx context.Context, id uint64, nickname *string, avatarURL *string, bio *string) (*model.User, error)
+	UpdatePassword(ctx context.Context, id uint64, passwordHash string) error
 }
 
 type UserFollowCounter interface {
@@ -38,6 +39,7 @@ type UserFollowCounter interface {
 
 type UserVideoCounter interface {
 	CountPublishedByAuthor(ctx context.Context, authorID uint64) (int64, error)
+	SumLikesByAuthor(ctx context.Context, authorID uint64) (int64, error)
 }
 
 type UserService struct {
@@ -57,6 +59,7 @@ type UserProfile struct {
 	FollowingCount int64
 	FollowersCount int64
 	VideoCount     int64
+	TotalLikes     int64
 }
 
 type CreateUserInput struct {
@@ -68,6 +71,7 @@ type CreateUserInput struct {
 type UpdateProfileInput struct {
 	Nickname  *string
 	AvatarURL *string
+	Bio       *string
 }
 
 func NewUserService(repo UserRepository, followRepo UserFollowCounter, videoRepo UserVideoCounter) *UserService {
@@ -159,10 +163,18 @@ func (s *UserService) UpdateProfile(ctx context.Context, id uint64, input Update
 		}
 		avatarURL = &v
 	}
-	if nickname == nil && avatarURL == nil {
+	var bio *string
+	if input.Bio != nil {
+		trimmed := strings.TrimSpace(*input.Bio)
+		if utf8.RuneCountInString(trimmed) > 200 {
+			return nil, apperror.ErrInvalidBio
+		}
+		bio = &trimmed
+	}
+	if nickname == nil && avatarURL == nil && bio == nil {
 		return nil, apperror.ErrNothingToUpdate
 	}
-	return s.repo.UpdateProfile(ctx, id, nickname, avatarURL)
+	return s.repo.UpdateProfile(ctx, id, nickname, avatarURL, bio)
 }
 
 func (s *UserService) GetProfile(ctx context.Context, userID uint64) (*UserProfile, error) {
@@ -185,12 +197,39 @@ func (s *UserService) GetProfile(ctx context.Context, userID uint64) (*UserProfi
 	if err != nil {
 		return nil, err
 	}
+	totalLikes, err := s.videoRepo.SumLikesByAuthor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	return &UserProfile{
 		User:           user,
 		FollowingCount: followingCount,
 		FollowersCount: followersCount,
 		VideoCount:     videoCount,
+		TotalLikes:     totalLikes,
 	}, nil
+}
+
+// ChangePassword 校验旧密码并写入新密码哈希；全设备会话撤销由上层在成功后调用 LogoutAll 完成。
+func (s *UserService) ChangePassword(ctx context.Context, userID uint64, oldPassword, newPassword string) error {
+	if userID == 0 {
+		return apperror.ErrUserNotFound
+	}
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+	user, err := s.repo.GetByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(oldPassword)) != nil {
+		return apperror.ErrInvalidCredentials
+	}
+	hashed, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return s.repo.UpdatePassword(ctx, userID, string(hashed))
 }
 
 func validateUsername(username string) error {

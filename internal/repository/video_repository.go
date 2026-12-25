@@ -301,6 +301,15 @@ func (r *VideoRepository) CountPublishedByAuthor(ctx context.Context, authorID u
 	return count, err
 }
 
+// SumLikesByAuthor 统计某作者所有已发布视频的累计获赞数（下架/软删不计）。
+func (r *VideoRepository) SumLikesByAuthor(ctx context.Context, authorID uint64) (int64, error) {
+	var total int64
+	err := r.db.WithContext(ctx).Model(&model.Video{}).
+		Where("author_id = ? AND status = ?", authorID, model.VideoStatusPublished).
+		Select("COALESCE(SUM(likes_count), 0)").Scan(&total).Error
+	return total, err
+}
+
 // ListPublishedByAuthor 按创建时间倒序返回某用户已发布的视频。
 func (r *VideoRepository) ListPublishedByAuthor(ctx context.Context, authorID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.Video], error) {
 	query := r.db.WithContext(ctx).

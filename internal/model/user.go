@@ -20,6 +20,7 @@ type User struct {
 	PasswordHash string    `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
 	Nickname     string    `gorm:"column:nickname;type:varchar(64);not null"`
 	AvatarURL    *string   `gorm:"column:avatar_url;type:varchar(512)"`
+	Bio          string    `gorm:"column:bio;type:varchar(200);not null;default:''"`
 	Status       uint8     `gorm:"column:status;type:tinyint unsigned;not null;default:1"`
 	Role         uint8     `gorm:"column:role;type:tinyint unsigned;not null;default:0"`
 	CreatedAt    time.Time `gorm:"column:created_at;type:datetime(3);not null"`
