@@ -33,6 +33,15 @@ var (
 	ErrInvalidVideoDuration = errors.New("invalid video duration")
 	ErrInvalidRejectReason  = errors.New("invalid reject reason: must be at most 255 characters")
 
+	ErrVideoNotEditable    = errors.New("video is not editable")
+	ErrVideoNotRejected    = errors.New("video is not rejected")
+	ErrVideoNotDeleted     = errors.New("video is not deleted")
+	ErrVideoNotRemoved     = errors.New("video is not removed")
+	ErrRestoreExpired      = errors.New("deleted video restore window expired")
+	ErrResubmitLimit       = errors.New("video resubmit limit exceeded")
+	ErrInvalidReasonCode   = errors.New("invalid reason code")
+	ErrTakedownReasonEmpty = errors.New("takedown reason is required")
+
 	ErrDuplicateLike     = errors.New("video already liked")
 	ErrDuplicateFavorite = errors.New("video already favorited")
 
@@ -45,6 +54,13 @@ var (
 
 	// ErrForbidden 表示"身份合法但没有权限操作这个资源"（例如删别人的评论）。
 	ErrForbidden = errors.New("forbidden")
+
+	ErrTagNotFound      = errors.New("tag not found")
+	ErrTagAlreadyExists = errors.New("tag already exists")
+	ErrInvalidTagName   = errors.New("invalid tag name: must be 1-64 characters")
+	ErrInvalidVideoTags = errors.New("invalid video tags: at most 10 distinct tags")
+
+	ErrInvalidSearch = errors.New("invalid search: keyword must not be empty")
 )
 
 func IsDuplicateKeyError(err error) bool {

@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -10,78 +11,39 @@ import (
 	"github.com/WYQy1/streamforge/internal/middleware"
 )
 
-// UserHandler 是路由层真正用到的方法集。
-type UserHandler interface {
-	Register(c *gin.Context)
-	Me(c *gin.Context)
-	UpdateProfile(c *gin.Context)
-}
-
-type AuthHandler interface {
-	Login(c *gin.Context)
-	Refresh(c *gin.Context)
-	Logout(c *gin.Context)
-}
-
-type VideoHandler interface {
-	Create(c *gin.Context)
-	GetByID(c *gin.Context)
-	ListPublished(c *gin.Context)
-}
-
-type AdminVideoHandler interface {
-	ListPending(c *gin.Context)
-	Approve(c *gin.Context)
-	Reject(c *gin.Context)
-}
-
-type VideoLikeHandler interface {
-	Like(c *gin.Context)
-	Unlike(c *gin.Context)
-}
-
-type VideoFavoriteHandler interface {
-	Favorite(c *gin.Context)
-	Unfavorite(c *gin.Context)
-}
-
-type VideoCommentHandler interface {
-	Create(c *gin.Context)
-	GetComments(c *gin.Context)
-	GetReplies(c *gin.Context)
-	Delete(c *gin.Context)
-}
-
-type UserFollowHandler interface {
-	Follow(c *gin.Context)
-	Unfollow(c *gin.Context)
-	GetFollowing(c *gin.Context)
-	GetFollowers(c *gin.Context)
-}
+const maxRequestBodyBytes = 1 << 20 // 1MB
 
 type Deps struct {
 	Env                  string
 	Ping                 func(ctx context.Context) error
-	UserHandler          UserHandler
-	AuthHandler          AuthHandler
-	VideoHandler         VideoHandler
-	AdminVideoHandler    AdminVideoHandler
+	UserHandler          *handler.UserHandler
+	AuthHandler          *handler.AuthHandler
+	VideoHandler         *handler.VideoHandler
+	AdminVideoHandler    *handler.AdminVideoHandler
 	TokenManager         *auth.TokenManager
 	SessionValidator     middleware.SessionValidator
 	UserLoader           middleware.UserLoader
-	VideoLikeHandler     VideoLikeHandler
-	VideoFavoriteHandler VideoFavoriteHandler
-	VideoCommentHandler  VideoCommentHandler
-	UserFollowHandler    UserFollowHandler
+	VideoLikeHandler     *handler.VideoLikeHandler
+	VideoFavoriteHandler *handler.VideoFavoriteHandler
+	VideoCommentHandler  *handler.VideoCommentHandler
+	UserFollowHandler    *handler.UserFollowHandler
+	TagHandler           *handler.TagHandler
 }
 
 func New(d Deps) *gin.Engine {
 	if d.Env == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-
 	r := gin.New()
+	// 不信任外部传入的 X-Forwarded-For，防止伪造来源 IP 绕过匿名浏览量按 IP 去重。
+	// 后续如果挂在 Nginx 后面，再显式配置可信代理网段。
+	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Logger(), gin.Recovery())
+	// 限制请求体大小，防止超大 JSON 请求耗尽内存；本服务不承接文件上传。
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
+		c.Next()
+	})
 
 	r.GET("/healthz", handler.Health(d.Ping))
 
@@ -99,6 +61,13 @@ func New(d Deps) *gin.Engine {
 	videos.GET("/:id", d.VideoHandler.GetByID)
 	videos.GET("/:id/comments", d.VideoCommentHandler.GetComments)
 	videos.GET("/:id/comments/:comment_id/replies", d.VideoCommentHandler.GetReplies)
+	// 浏览量公开可调，但通过可选登录中间件尽量带上 user_id 做按人去重。
+	videos.POST("/:id/views", middleware.OptionalAuthMiddleware(d.TokenManager), d.VideoHandler.IncrementViews)
+	//公开:视频搜索
+	videos.GET("/search", d.VideoHandler.Search)
+	// 公开：用户主页
+	v1.GET("/users/:id", d.UserHandler.GetProfile)
+	v1.GET("/users/:id/videos", d.VideoHandler.ListPublishedByAuthor)
 
 	// 受保护路由：先验 token，再验会话，最后验账号状态。
 	// 账号被禁用后不等 access token 过期就立刻失效，靠的就是最后一层。
@@ -117,6 +86,10 @@ func New(d Deps) *gin.Engine {
 	protectedVideos.POST("/:id/favorites", d.VideoFavoriteHandler.Favorite)
 	protectedVideos.DELETE("/:id/favorites", d.VideoFavoriteHandler.Unfavorite)
 	protectedVideos.POST("/:id/comments", d.VideoCommentHandler.Create)
+	protectedVideos.PUT("/:id", d.VideoHandler.Update)
+	protectedVideos.DELETE("/:id", d.VideoHandler.Delete)
+	protectedVideos.POST("/:id/resubmit", d.VideoHandler.Resubmit)
+	protectedVideos.POST("/:id/restore", d.VideoHandler.RestoreDeleted)
 
 	comments := protected.Group("/comments")
 	comments.DELETE("/:id", d.VideoCommentHandler.Delete)
@@ -128,13 +101,41 @@ func New(d Deps) *gin.Engine {
 	users.DELETE("/:id/follow", d.UserFollowHandler.Unfollow)
 	users.GET("/following", d.UserFollowHandler.GetFollowing)
 	users.GET("/followers", d.UserFollowHandler.GetFollowers)
+	users.GET("/me/videos", d.VideoHandler.ListMine)
+	users.GET("/me/deleted-videos", d.VideoHandler.ListDeleted)
+	users.GET("/me/likes", d.VideoLikeHandler.ListLikedVideos)
+	users.GET("/me/favorites", d.VideoFavoriteHandler.ListFavoritedVideos)
+
+	protectedFeed := protected.Group("/feed")
+	protectedFeed.GET("/following", d.VideoHandler.ListFollowing)
+
+	// 公开：推荐流
+	feed := v1.Group("/feed")
+	feed.GET("/recommend", d.VideoHandler.ListRecommended)
+
+	// 公开：标签列表 + 按标签查视频
+	tags := v1.Group("/tags")
+	tags.GET("", d.TagHandler.ListTags)
+	tags.GET("/:id/videos", d.TagHandler.ListVideosByTag)
+
+	// 公开：视频标签
+	videos.GET("/:id/tags", d.TagHandler.ListVideoTags)
+	// 受保护：作者设置视频标签
+	protectedVideos.PUT("/:id/tags", d.TagHandler.SetVideoTags)
 
 	// 管理员路由：继承登录、Session 与账号状态校验，再进行管理员角色校验。
 	admin := protected.Group("/admin")
 	admin.Use(middleware.AdminMiddleware(d.UserLoader))
+
 	admin.GET("/videos/pending", d.AdminVideoHandler.ListPending)
 	admin.POST("/videos/:id/approve", d.AdminVideoHandler.Approve)
 	admin.POST("/videos/:id/reject", d.AdminVideoHandler.Reject)
+	admin.POST("/videos/:id/remove", d.AdminVideoHandler.Remove)
+	admin.POST("/videos/:id/restore", d.AdminVideoHandler.Restore)
+	admin.GET("/videos/:id/reviews", d.AdminVideoHandler.ListReviews)
+	// 管理员：标签管理
+	admin.POST("/tags", d.TagHandler.CreateTag)
+	admin.DELETE("/tags/:id", d.TagHandler.DeleteTag)
 
 	return r
 }

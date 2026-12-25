@@ -23,6 +23,26 @@ type Config struct {
 	MySQL             MySQLConfig
 	JWT               JWTConfig
 	RefreshEncryption RefreshEncryptionConfig
+	Feed              FeedConfig
+	Cleanup           CleanupConfig
+	Review            ReviewConfig
+}
+
+type FeedConfig struct {
+	// ScoreInterval 是推荐热度分的重算间隔。重算间隔内排序键不变，保证翻页不漂移。
+	ScoreInterval time.Duration
+}
+
+type CleanupConfig struct {
+	// Enabled 默认关闭：物理删除作者软删超期视频属于不可逆操作，必须显式开启。
+	Enabled   bool
+	Interval  time.Duration
+	Retention time.Duration
+}
+
+type ReviewConfig struct {
+	// MaxResubmit 是单条被拒视频的最大重新提交次数。
+	MaxResubmit int
 }
 
 type AppConfig struct {
@@ -121,6 +141,27 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("REFRESH_ENCRYPTION_KEY 必须是合法的 Base64: %w", err)
 	}
 
+	cfg.Feed.ScoreInterval, err = envDuration("FEED_HOT_SCORE_INTERVAL", 5*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Cleanup.Enabled, err = envBool("CLEANUP_ENABLED", false)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Cleanup.Interval, err = envDuration("CLEANUP_INTERVAL", 24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Cleanup.Retention, err = envDuration("CLEANUP_RETENTION", 30*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Review.MaxResubmit, err = envInt("VIDEO_MAX_RESUBMIT", 3)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -152,11 +193,20 @@ func (c *Config) Validate() error {
 	if c.JWT.RefreshExpire <= 0 || c.JWT.RefreshExpire <= c.JWT.AccessExpire {
 		return fmt.Errorf("RefreshExpire 必须大于0且RefreshExpire必须大于AccessExpire")
 	}
-	if c.JWT.RefreshRotateGrace < 0 {
-		return fmt.Errorf("JWT_REFRESH_ROTATE_GRACE 不能为负数")
+	if c.JWT.RefreshRotateGrace <= 0 {
+		return fmt.Errorf("JWT_REFRESH_ROTATE_GRACE 必须大于 0")
 	}
 	if len(c.RefreshEncryption.Key) != 32 {
 		return fmt.Errorf("REFRESH_ENCRYPTION_KEY 解码后必须为 32 字节，当前 %d 字节", len(c.RefreshEncryption.Key))
+	}
+	if c.Feed.ScoreInterval <= 0 {
+		return fmt.Errorf("FEED_HOT_SCORE_INTERVAL 必须大于 0")
+	}
+	if c.Cleanup.Interval <= 0 || c.Cleanup.Retention <= 0 {
+		return fmt.Errorf("CLEANUP_INTERVAL / CLEANUP_RETENTION 必须大于 0")
+	}
+	if c.Review.MaxResubmit <= 0 {
+		return fmt.Errorf("VIDEO_MAX_RESUBMIT 必须大于 0")
 	}
 	return nil
 }
@@ -177,6 +227,19 @@ func envInt(key string, def int) (int, error) {
 	v, err := strconv.Atoi(raw)
 	if err != nil {
 		return 0, fmt.Errorf("%s 必须是整数: %w", key, err)
+	}
+	return v, nil
+}
+
+// envBool 读取布尔环境变量：为空用默认值，非 true/false/1/0 直接报错。
+func envBool(key string, def bool) (bool, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s 必须是布尔值: %w", key, err)
 	}
 	return v, nil
 }

@@ -18,14 +18,11 @@ type UserService interface {
 	Create(ctx context.Context, input service.CreateUserInput) (*model.User, error)
 	GetMe(ctx context.Context, id uint64) (*service.UserMe, error)
 	UpdateProfile(ctx context.Context, id uint64, input service.UpdateProfileInput) (*model.User, error)
+	GetProfile(ctx context.Context, id uint64) (*service.UserProfile, error)
 }
 
 type UserHandler struct {
 	svc UserService
-}
-
-func NewUserHandler(svc UserService) *UserHandler {
-	return &UserHandler{svc: svc}
 }
 
 type registerRequest struct {
@@ -34,21 +31,13 @@ type registerRequest struct {
 	Nickname string `json:"nickname"`
 }
 
-func toUserResponse(u *model.User) dto.UserResponse {
-	return dto.UserResponse{ID: u.ID, Username: u.Username, Nickname: u.Nickname, AvatarURL: u.AvatarURL, CreatedAt: u.CreatedAt}
-}
-
-func toUserMeResponse(data *service.UserMe) dto.UserMeResponse {
-	return dto.UserMeResponse{
-		UserResponse:   toUserResponse(data.User),
-		FollowingCount: data.FollowingCount,
-		FollowersCount: data.FollowersCount,
-	}
-}
-
 type updateProfileRequest struct {
 	Nickname  *string `json:"nickname"`
 	AvatarURL *string `json:"avatar_url"`
+}
+
+func NewUserHandler(svc UserService) *UserHandler {
+	return &UserHandler{svc: svc}
 }
 
 func (h *UserHandler) Register(c *gin.Context) {
@@ -82,6 +71,19 @@ func (h *UserHandler) Me(c *gin.Context) {
 	response.Ok(c, http.StatusOK, toUserMeResponse(data))
 }
 
+func (h *UserHandler) GetProfile(c *gin.Context) {
+	userID, ok := lookupPathID(c, "id", "user")
+	if !ok {
+		return
+	}
+	profile, err := h.svc.GetProfile(c.Request.Context(), userID)
+	if err != nil {
+		response.ResponseError(c, err)
+		return
+	}
+	response.Ok(c, http.StatusOK, toUserProfileResponse(profile))
+}
+
 func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	userID, ok := requireUserID(c)
 	if !ok {
@@ -101,4 +103,25 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 	response.Ok(c, http.StatusOK, toUserResponse(user))
+}
+
+func toUserResponse(u *model.User) dto.UserResponse {
+	return dto.UserResponse{ID: u.ID, Username: u.Username, Nickname: u.Nickname, AvatarURL: u.AvatarURL, CreatedAt: u.CreatedAt}
+}
+
+func toUserMeResponse(data *service.UserMe) dto.UserMeResponse {
+	return dto.UserMeResponse{
+		UserResponse:   toUserResponse(data.User),
+		FollowingCount: data.FollowingCount,
+		FollowersCount: data.FollowersCount,
+	}
+}
+
+func toUserProfileResponse(data *service.UserProfile) dto.UserProfileResponse {
+	return dto.UserProfileResponse{
+		UserResponse:   toUserResponse(data.User),
+		FollowingCount: data.FollowingCount,
+		FollowersCount: data.FollowersCount,
+		VideoCount:     data.VideoCount,
+	}
 }

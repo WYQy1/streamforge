@@ -23,21 +23,18 @@ type VideoCommentHandler struct {
 	commentSvc VideoCommentService
 }
 
+type createCommentRequest struct {
+	ParentID      *uint64 `json:"parent_id"`
+	ReplyToUserID *uint64 `json:"reply_to_user_id"`
+	Content       string  `json:"content" binding:"required"`
+}
+
 func NewVideoCommentHandler(commentSvc VideoCommentService) *VideoCommentHandler {
 	return &VideoCommentHandler{commentSvc: commentSvc}
 }
 
-type createCommentRequest struct {
-	ParentID *uint64 `json:"parent_id"`
-	Content  string  `json:"content" binding:"required"`
-}
-
 func (vc *VideoCommentHandler) Create(c *gin.Context) {
-	userID, ok := requireUserID(c)
-	if !ok {
-		return
-	}
-	videoID, ok := lookupPathID(c, "id", "video")
+	userID, videoID, ok := requireUserAndVideoID(c)
 	if !ok {
 		return
 	}
@@ -46,7 +43,7 @@ func (vc *VideoCommentHandler) Create(c *gin.Context) {
 		response.Fail(c, http.StatusBadRequest, response.CodeInvalidParam, "bad request")
 		return
 	}
-	comment := &model.VideoComment{VideoID: videoID, ParentID: req.ParentID, Content: req.Content}
+	comment := &model.VideoComment{VideoID: videoID, ParentID: req.ParentID, ReplyToUserID: req.ReplyToUserID, Content: req.Content}
 	item, err := vc.commentSvc.Create(c.Request.Context(), userID, comment)
 	if err != nil {
 		response.ResponseError(c, err)

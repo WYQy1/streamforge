@@ -16,3 +16,12 @@ type UserMeResponse struct {
 	FollowingCount int64 `json:"following_count"`
 	FollowersCount int64 `json:"followers_count"`
 }
+
+// UserProfileResponse 是用户公开主页数据：基础资料 + 社交与作品计数。
+// 不返回 password_hash、status、role 等内部字段。
+type UserProfileResponse struct {
+	UserResponse
+	FollowingCount int64 `json:"following_count"`
+	FollowersCount int64 `json:"followers_count"`
+	VideoCount     int64 `json:"video_count"`
+}

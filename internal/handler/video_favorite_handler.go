@@ -6,12 +6,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/WYQy1/streamforge/internal/model"
+	"github.com/WYQy1/streamforge/internal/pagination"
 	"github.com/WYQy1/streamforge/internal/response"
 )
 
 type VideoFavoriteService interface {
 	Favorite(ctx context.Context, userID, videoID uint64) error
 	Unfavorite(ctx context.Context, userID, videoID uint64) error
+	ListFavoritedVideos(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.Video], error)
 }
 
 type VideoFavoriteHandler struct {
@@ -23,11 +26,7 @@ func NewVideoFavoriteHandler(favoriteSvc VideoFavoriteService) *VideoFavoriteHan
 }
 
 func (h *VideoFavoriteHandler) Favorite(c *gin.Context) {
-	userID, ok := requireUserID(c)
-	if !ok {
-		return
-	}
-	videoID, ok := lookupPathID(c, "id", "video")
+	userID, videoID, ok := requireUserAndVideoID(c)
 	if !ok {
 		return
 	}
@@ -39,11 +38,7 @@ func (h *VideoFavoriteHandler) Favorite(c *gin.Context) {
 }
 
 func (h *VideoFavoriteHandler) Unfavorite(c *gin.Context) {
-	userID, ok := requireUserID(c)
-	if !ok {
-		return
-	}
-	videoID, ok := lookupPathID(c, "id", "video")
+	userID, videoID, ok := requireUserAndVideoID(c)
 	if !ok {
 		return
 	}
@@ -52,4 +47,17 @@ func (h *VideoFavoriteHandler) Unfavorite(c *gin.Context) {
 		return
 	}
 	response.Ok(c, http.StatusOK, "unfavorite success")
+}
+
+func (h *VideoFavoriteHandler) ListFavoritedVideos(c *gin.Context) {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+	limit, cursor, ok := parsePagination(c)
+	if !ok {
+		return
+	}
+	page, err := h.favoriteSvc.ListFavoritedVideos(c.Request.Context(), userID, cursor, limit)
+	respondPage(c, page, err, toVideoListResponse)
 }

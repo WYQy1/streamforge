@@ -11,7 +11,6 @@ import (
 	"github.com/WYQy1/streamforge/internal/apperror"
 	"github.com/WYQy1/streamforge/internal/auth"
 	"github.com/WYQy1/streamforge/internal/model"
-	"github.com/WYQy1/streamforge/internal/platform/clock"
 )
 
 // SessionStore 由使用方定义，测试时可用内存实现替换。
@@ -34,19 +33,15 @@ type SessionService struct {
 	store       SessionStore
 	tokens      *auth.TokenManager
 	cipher      *auth.RefreshTokenCipher
-	clock       clock.Clock
 	refreshTTL  time.Duration
 	rotateGrace time.Duration
 }
 
-func NewSessionService(store SessionStore, tokens *auth.TokenManager, cipher *auth.RefreshTokenCipher, clk clock.Clock, refreshTTL, rotateGrace time.Duration) *SessionService {
-	if clk == nil {
-		clk = clock.System()
-	}
+func NewSessionService(store SessionStore, tokens *auth.TokenManager, cipher *auth.RefreshTokenCipher, refreshTTL, rotateGrace time.Duration) *SessionService {
 	if rotateGrace <= 0 {
 		rotateGrace = 10 * time.Second
 	}
-	return &SessionService{store: store, tokens: tokens, cipher: cipher, clock: clk, refreshTTL: refreshTTL, rotateGrace: rotateGrace}
+	return &SessionService{store: store, tokens: tokens, cipher: cipher, refreshTTL: refreshTTL, rotateGrace: rotateGrace}
 }
 
 // Issue 登录成功后创建一个新会话（新 family），返回一对 token。
@@ -54,7 +49,7 @@ func (s *SessionService) Issue(ctx context.Context, userID uint64) (TokenPair, e
 	if userID == 0 {
 		return TokenPair{}, apperror.ErrUserNotFound
 	}
-	now := s.clock.Now()
+	now := time.Now()
 	refresh, err := auth.NewRefreshToken()
 	if err != nil {
 		return TokenPair{}, err
@@ -72,7 +67,7 @@ func (s *SessionService) Refresh(ctx context.Context, refreshToken string) (Toke
 	if refreshToken == "" {
 		return TokenPair{}, apperror.ErrInvalidRefreshToken
 	}
-	now := s.clock.Now()
+	now := time.Now()
 	current, err := s.store.GetByTokenHash(ctx, auth.HashRefreshToken(refreshToken))
 	if errors.Is(err, apperror.ErrSessionNotFound) {
 		return TokenPair{}, apperror.ErrInvalidRefreshToken
@@ -122,7 +117,7 @@ func (s *SessionService) Refresh(ctx context.Context, refreshToken string) (Toke
 			return TokenPair{}, err
 		}
 		if latest.IsRevoked() {
-			if err := s.revokeFamily(ctx, latest.FamilyID, s.clock.Now()); err != nil {
+			if err := s.revokeFamily(ctx, latest.FamilyID, time.Now()); err != nil {
 				return TokenPair{}, err
 			}
 			return TokenPair{}, apperror.ErrInvalidRefreshToken
@@ -130,9 +125,25 @@ func (s *SessionService) Refresh(ctx context.Context, refreshToken string) (Toke
 		if !latest.IsRotated() {
 			return TokenPair{}, apperror.ErrRefreshRace
 		}
-		return s.restoreRotatedToken(ctx, latest, s.clock.Now())
+		return s.restoreRotatedToken(ctx, latest, time.Now())
 	}
 	return s.issueTokens(current.UserID, current.FamilyID, refresh)
+}
+
+func (s *SessionService) Logout(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return apperror.ErrSessionNotFound
+	}
+	_, err := s.store.RevokeFamily(ctx, sessionID, time.Now())
+	return err
+}
+
+func (s *SessionService) LogoutAll(ctx context.Context, userID uint64) error {
+	if userID == 0 {
+		return apperror.ErrUserNotFound
+	}
+	_, err := s.store.RevokeByUserID(ctx, userID, time.Now())
+	return err
 }
 
 // restoreRotatedToken 在宽限期内恢复已经轮换生成的新 Refresh Token。
@@ -170,22 +181,6 @@ func (s *SessionService) revokeFamily(ctx context.Context, familyID string, now 
 		return fmt.Errorf("revoke session family: %w", err)
 	}
 	return nil
-}
-
-func (s *SessionService) Logout(ctx context.Context, sessionID string) error {
-	if sessionID == "" {
-		return apperror.ErrSessionNotFound
-	}
-	_, err := s.store.RevokeFamily(ctx, sessionID, s.clock.Now())
-	return err
-}
-
-func (s *SessionService) LogoutAll(ctx context.Context, userID uint64) error {
-	if userID == 0 {
-		return apperror.ErrUserNotFound
-	}
-	_, err := s.store.RevokeByUserID(ctx, userID, s.clock.Now())
-	return err
 }
 
 func (s *SessionService) issueTokens(userID uint64, familyID, refresh string) (TokenPair, error) {

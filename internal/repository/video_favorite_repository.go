@@ -5,7 +5,7 @@ import (
 
 	"github.com/WYQy1/streamforge/internal/apperror"
 	"github.com/WYQy1/streamforge/internal/model"
-
+	"github.com/WYQy1/streamforge/internal/pagination"
 	"gorm.io/gorm"
 )
 
@@ -18,14 +18,7 @@ func NewVideoFavoriteRepository(db *gorm.DB) *VideoFavoriteRepository {
 }
 
 func (r *VideoFavoriteRepository) Create(ctx context.Context, tx *gorm.DB, favorite *model.VideoFavorite) error {
-	err := tx.WithContext(ctx).Create(favorite).Error
-	if err != nil {
-		if apperror.IsDuplicateKeyError(err) {
-			return apperror.ErrDuplicateFavorite
-		}
-		return err
-	}
-	return nil
+	return createRelation(ctx, tx, favorite, apperror.ErrDuplicateFavorite)
 }
 
 func (r *VideoFavoriteRepository) Delete(ctx context.Context, tx *gorm.DB, userID, videoID uint64) (int64, error) {
@@ -34,4 +27,24 @@ func (r *VideoFavoriteRepository) Delete(ctx context.Context, tx *gorm.DB, userI
 		return 0, result.Error
 	}
 	return result.RowsAffected, nil
+}
+
+func (r *VideoFavoriteRepository) ListFavoritedVideos(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.Video], error) {
+	limit = normalizeLimit(limit)
+	query := applyKeyset(
+		r.db.WithContext(ctx).
+			Table("videos AS v").
+			Select(videoWithAuthorSelect+", f.created_at AS favorited_at").
+			Joins("JOIN video_favorites AS f ON f.video_id = v.id").
+			Joins("JOIN users AS u ON u.id = v.author_id").
+			Where("f.user_id = ? AND v.status = ? AND u.status = ?", userID, model.VideoStatusPublished, model.UserStatusActive),
+		"f.created_at", "v.id", cursor, keysetDesc,
+	)
+	videos := make([]model.Video, 0, limit+1)
+	if err := query.Limit(limit + 1).Find(&videos).Error; err != nil {
+		return pagination.Page[model.Video]{}, err
+	}
+	return buildPage(videos, limit, func(v model.Video) pagination.Cursor {
+		return pagination.Cursor{CreatedAt: v.FavoritedAt, ID: v.ID}
+	}), nil
 }

@@ -20,22 +20,26 @@ type UserFollowRepository interface {
 }
 
 type UserFollowService struct {
-	followrepo UserFollowRepository
-	userrepo   UserRepository
+	followRepo UserFollowRepository
+	userRepo   UserRepository
 }
 
-func NewUserFollowService(followrepo UserFollowRepository, userrepo UserRepository) *UserFollowService {
-	return &UserFollowService{followrepo: followrepo, userrepo: userrepo}
+func NewUserFollowService(followRepo UserFollowRepository, userRepo UserRepository) *UserFollowService {
+	return &UserFollowService{followRepo: followRepo, userRepo: userRepo}
 }
 
 func (s *UserFollowService) Follow(ctx context.Context, followerID uint64, followeeID uint64) error {
 	if followerID == followeeID {
 		return apperror.ErrCannotFollowYourself
 	}
-	if _, err := s.userrepo.GetByID(ctx, followeeID); err != nil {
+	followee, err := s.userRepo.GetByID(ctx, followeeID)
+	if err != nil {
 		return err
 	}
-	exists, err := s.followrepo.Exists(ctx, followerID, followeeID)
+	if !canViewUser(followee) {
+		return apperror.ErrUserNotFound
+	}
+	exists, err := s.followRepo.Exists(ctx, followerID, followeeID)
 	if err != nil {
 		return err
 	}
@@ -43,7 +47,7 @@ func (s *UserFollowService) Follow(ctx context.Context, followerID uint64, follo
 		return apperror.ErrAlreadyFollowing
 	}
 	follow := &model.UserFollow{FollowerID: followerID, FolloweeID: followeeID}
-	if err := s.followrepo.Create(ctx, follow); err != nil {
+	if err := s.followRepo.Create(ctx, follow); err != nil {
 		if apperror.IsDuplicateKeyError(err) {
 			return apperror.ErrAlreadyFollowing
 		}
@@ -56,25 +60,13 @@ func (s *UserFollowService) Unfollow(ctx context.Context, followerID uint64, fol
 	if followerID == followeeID {
 		return apperror.ErrCannotFollowYourself
 	}
-	err := s.followrepo.Delete(ctx, followerID, followeeID)
-	if err != nil {
-		return err
-	}
-	return nil
+	return s.followRepo.Delete(ctx, followerID, followeeID)
 }
 
 func (s *UserFollowService) GetFollowing(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error) {
-	page, err := s.followrepo.GetFollowing(ctx, userID, cursor, limit)
-	if err != nil {
-		return pagination.Page[dto.FollowingItem]{}, err
-	}
-	return page, nil
+	return s.followRepo.GetFollowing(ctx, userID, cursor, limit)
 }
 
 func (s *UserFollowService) GetFollowers(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[dto.FollowingItem], error) {
-	page, err := s.followrepo.GetFollowers(ctx, userID, cursor, limit)
-	if err != nil {
-		return pagination.Page[dto.FollowingItem]{}, err
-	}
-	return page, nil
+	return s.followRepo.GetFollowers(ctx, userID, cursor, limit)
 }

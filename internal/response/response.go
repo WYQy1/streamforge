@@ -23,6 +23,8 @@ const (
 	CodeInvalidVideoStatus = 40904
 	CodeDuplicateLike      = 40905
 	CodeDuplicateFavorite  = 40906
+	CodeTagAlreadyExists   = 40907
+	CodeResubmitLimit      = 40908
 	CodeGatewayTimeout     = 50401
 	CodeInternal           = 50000
 )
@@ -61,6 +63,22 @@ func ResponseError(c *gin.Context, err error) {
 
 	case errors.Is(err, apperror.ErrVideoNotPending):
 		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "video is not pending")
+	case errors.Is(err, apperror.ErrVideoNotEditable):
+		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "video is not editable")
+	case errors.Is(err, apperror.ErrVideoNotRejected):
+		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "video is not rejected")
+	case errors.Is(err, apperror.ErrVideoNotDeleted):
+		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "video is not deleted")
+	case errors.Is(err, apperror.ErrVideoNotRemoved):
+		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "video is not removed")
+	case errors.Is(err, apperror.ErrRestoreExpired):
+		Fail(c, http.StatusConflict, CodeInvalidVideoStatus, "restore window expired")
+	case errors.Is(err, apperror.ErrResubmitLimit):
+		Fail(c, http.StatusConflict, CodeResubmitLimit, "resubmit limit exceeded")
+	case errors.Is(err, apperror.ErrInvalidReasonCode):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid reason code")
+	case errors.Is(err, apperror.ErrTakedownReasonEmpty):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "takedown reason is required")
 
 	case errors.Is(err, apperror.ErrInvalidCredentials),
 		errors.Is(err, apperror.ErrInvalidRefreshToken),
@@ -110,7 +128,17 @@ func ResponseError(c *gin.Context, err error) {
 		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid comment")
 	case errors.Is(err, apperror.ErrCommentTooLong):
 		Fail(c, http.StatusBadRequest, CodeInvalidParam, "comment too long")
-
+	case errors.Is(err, apperror.ErrTagNotFound):
+		Fail(c, http.StatusNotFound, CodeNotFound, "tag not found")
+	case errors.Is(err, apperror.ErrTagAlreadyExists):
+		Fail(c, http.StatusConflict, CodeTagAlreadyExists, "tag already exists")
+	case errors.Is(err, apperror.ErrInvalidTagName):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid tag name")
+	case errors.Is(err, apperror.ErrInvalidVideoTags):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid video tags")
+	// 搜索关键词为空属于参数错误；之前没有这个分支，会落到 default 返回 500。
+	case errors.Is(err, apperror.ErrInvalidSearch):
+		Fail(c, http.StatusBadRequest, CodeInvalidParam, "invalid search keyword")
 	default:
 		log.Printf("unhandled error on %s %s: %v", c.Request.Method, c.FullPath(), err)
 		Fail(c, http.StatusInternalServerError, CodeInternal, "internal error")

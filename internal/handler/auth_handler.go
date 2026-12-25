@@ -30,10 +30,6 @@ type AuthHandler struct {
 	sessions SessionIssuer
 }
 
-func NewAuthHandler(users Authenticator, sessions SessionIssuer) *AuthHandler {
-	return &AuthHandler{users: users, sessions: sessions}
-}
-
 type loginRequest struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
@@ -41,6 +37,10 @@ type loginRequest struct {
 
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required"`
+}
+
+func NewAuthHandler(users Authenticator, sessions SessionIssuer) *AuthHandler {
+	return &AuthHandler{users: users, sessions: sessions}
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {

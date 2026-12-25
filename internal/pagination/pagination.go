@@ -20,3 +20,15 @@ type Page[T any] struct {
 	NextCursor *Cursor `json:"next_cursor"`
 	HasMore    bool    `json:"has_more"`
 }
+
+// ScoreCursor 是带分数排序的 keyset 游标：定位上一页最后一条的 (score, id)。
+type ScoreCursor struct {
+	Score int64  `json:"score"`
+	ID    uint64 `json:"id"`
+}
+
+type RankedPage[T any] struct {
+	Items      []T
+	NextCursor *ScoreCursor
+	HasMore    bool
+}

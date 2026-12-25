@@ -15,23 +15,13 @@ import (
 	"github.com/WYQy1/streamforge/internal/config"
 	"github.com/WYQy1/streamforge/internal/database"
 	"github.com/WYQy1/streamforge/internal/handler"
-	"github.com/WYQy1/streamforge/internal/platform/clock"
+	"github.com/WYQy1/streamforge/internal/job"
 	"github.com/WYQy1/streamforge/internal/repository"
 	"github.com/WYQy1/streamforge/internal/router"
 	"github.com/WYQy1/streamforge/internal/service"
 )
 
 func main() {
-	// 编译期接口断言
-	var _ router.UserHandler = (*handler.UserHandler)(nil)
-	var _ router.AuthHandler = (*handler.AuthHandler)(nil)
-	var _ router.VideoHandler = (*handler.VideoHandler)(nil)
-	var _ router.AdminVideoHandler = (*handler.AdminVideoHandler)(nil)
-	var _ router.VideoLikeHandler = (*handler.VideoLikeHandler)(nil)
-	var _ router.VideoFavoriteHandler = (*handler.VideoFavoriteHandler)(nil)
-	var _ router.VideoCommentHandler = (*handler.VideoCommentHandler)(nil)
-	var _ router.UserFollowHandler = (*handler.UserFollowHandler)(nil)
-
 	if err := run(); err != nil {
 		log.Fatalf("api exited with error: %v", err)
 	}
@@ -69,14 +59,16 @@ func run() error {
 	favoriteRepo := repository.NewVideoFavoriteRepository(db)
 	videoCommentRepo := repository.NewVideoCommentRepository(db)
 	userFollowRepo := repository.NewUserFollowRepository(db)
+	tagRepo := repository.NewTagRepository(db)
+	reviewRepo := repository.NewReviewRepository(db)
 	// 5. 初始化 Service
-	userSvc := service.NewUserService(userRepo, userFollowRepo)
-	videoSvc := service.NewVideoService(videoRepo)
+	userSvc := service.NewUserService(userRepo, userFollowRepo, videoRepo)
+	// 作者恢复窗口与物理清理保留期共用 CLEANUP_RETENTION，保证"可恢复的窗口内绝不会被物理删"。
+	videoSvc := service.NewVideoService(videoRepo, userRepo, reviewRepo, txManager, cfg.Review.MaxResubmit, cfg.Cleanup.Retention)
 	sessionSvc := service.NewSessionService(
 		sessionRepo,
 		tokenManager,
 		refreshCipher,
-		clock.System(),
 		cfg.JWT.RefreshExpire,
 		cfg.JWT.RefreshRotateGrace,
 	)
@@ -84,6 +76,7 @@ func run() error {
 	favoriteSvc := service.NewVideoFavoriteService(favoriteRepo, videoRepo, txManager)
 	videoCommentSvc := service.NewVideoCommentService(txManager, videoCommentRepo, videoRepo, userRepo)
 	userFollowSvc := service.NewUserFollowService(userFollowRepo, userRepo)
+	tagSvc := service.NewTagService(tagRepo, videoRepo, txManager)
 	// 6. 初始化 Handler
 	userHandler := handler.NewUserHandler(userSvc)
 	videoHandler := handler.NewVideoHandler(videoSvc)
@@ -93,6 +86,7 @@ func run() error {
 	favoriteHandler := handler.NewVideoFavoriteHandler(favoriteSvc)
 	videoCommentHandler := handler.NewVideoCommentHandler(videoCommentSvc)
 	userFollowHandler := handler.NewUserFollowHandler(userFollowSvc)
+	tagHandler := handler.NewTagHandler(tagSvc)
 	// 7. 初始化 Router
 	engine := router.New(router.Deps{
 		Env:                  cfg.App.Env,
@@ -108,7 +102,33 @@ func run() error {
 		TokenManager:         tokenManager,
 		SessionValidator:     sessionRepo,
 		UserLoader:           userRepo,
+		TagHandler:           tagHandler,
 	})
+	// 监听信号放到启动任务之前，后台任务和 HTTP 服务共用同一个生命周期。
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// 启动先同步预热一次热度分：否则刚加完迁移重启时所有 hot_score 都是 0，推荐流会退化成按 id 排序。
+	{
+		warmCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if err := videoSvc.RecomputeHotScores(warmCtx); err != nil {
+			log.Printf("initial hot score recompute failed (run database migrations first): %v", err)
+		}
+		cancel()
+	}
+	go job.RunTicker(ctx, "hot_score_recompute", cfg.Feed.ScoreInterval, time.Minute, videoSvc.RecomputeHotScores)
+	// 物理清理默认关闭，只有 CLEANUP_ENABLED=true 才会启动；且只处理 status=deleted（作者软删），绝不动 removed。
+	if cfg.Cleanup.Enabled {
+		log.Printf("soft-delete cleanup job enabled (retention=%s, interval=%s)", cfg.Cleanup.Retention, cfg.Cleanup.Interval)
+		go job.RunTicker(ctx, "soft_delete_cleanup", cfg.Cleanup.Interval, 5*time.Minute, func(c context.Context) error {
+			n, err := videoSvc.CleanupDeletedVideos(c)
+			if n > 0 {
+				log.Printf("cleanup hard-deleted %d expired author-deleted videos", n)
+			}
+			return err
+		})
+	}
+
 	// 8. 启动 HTTP Server
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.App.Port),
@@ -118,8 +138,6 @@ func run() error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	errCh := make(chan error, 1)
 	go func() {
 		log.Printf("api listening on %s (env=%s)", srv.Addr, cfg.App.Env)

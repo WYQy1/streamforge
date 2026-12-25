@@ -48,6 +48,19 @@ func lookupPathID(c *gin.Context, param, label string) (uint64, bool) {
 	return id, true
 }
 
+// requireUserAndVideoID 提取当前登录用户与路径中的视频 ID；失败时已写出错误响应。
+func requireUserAndVideoID(c *gin.Context) (uint64, uint64, bool) {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return 0, 0, false
+	}
+	videoID, ok := lookupPathID(c, "id", "video")
+	if !ok {
+		return 0, 0, false
+	}
+	return userID, videoID, true
+}
+
 func getCurrentSessionID(c *gin.Context) (string, bool) {
 	sessionID, exists := c.Get(contextKeySessionID)
 	if !exists {

@@ -36,19 +36,27 @@ type UserFollowCounter interface {
 	CountByFolloweeID(ctx context.Context, followeeID uint64) (int64, error)
 }
 
+type UserVideoCounter interface {
+	CountPublishedByAuthor(ctx context.Context, authorID uint64) (int64, error)
+}
+
 type UserService struct {
 	repo       UserRepository
 	followRepo UserFollowCounter
-}
-
-func NewUserService(repo UserRepository, followRepo UserFollowCounter) *UserService {
-	return &UserService{repo: repo, followRepo: followRepo}
+	videoRepo  UserVideoCounter
 }
 
 type UserMe struct {
 	User           *model.User
 	FollowingCount int64
 	FollowersCount int64
+}
+
+type UserProfile struct {
+	User           *model.User
+	FollowingCount int64
+	FollowersCount int64
+	VideoCount     int64
 }
 
 type CreateUserInput struct {
@@ -60,6 +68,10 @@ type CreateUserInput struct {
 type UpdateProfileInput struct {
 	Nickname  *string
 	AvatarURL *string
+}
+
+func NewUserService(repo UserRepository, followRepo UserFollowCounter, videoRepo UserVideoCounter) *UserService {
+	return &UserService{repo: repo, followRepo: followRepo, videoRepo: videoRepo}
 }
 
 func (s *UserService) Create(ctx context.Context, input CreateUserInput) (*model.User, error) {
@@ -142,7 +154,7 @@ func (s *UserService) UpdateProfile(ctx context.Context, id uint64, input Update
 	var avatarURL *string
 	if input.AvatarURL != nil {
 		v := strings.TrimSpace(*input.AvatarURL)
-		if len(v) > 512 {
+		if len(v) > 512 || (v != "" && !isValidHTTPURL(v)) {
 			return nil, apperror.ErrInvalidAvatarURL
 		}
 		avatarURL = &v
@@ -151,6 +163,34 @@ func (s *UserService) UpdateProfile(ctx context.Context, id uint64, input Update
 		return nil, apperror.ErrNothingToUpdate
 	}
 	return s.repo.UpdateProfile(ctx, id, nickname, avatarURL)
+}
+
+func (s *UserService) GetProfile(ctx context.Context, userID uint64) (*UserProfile, error) {
+	user, err := s.repo.GetByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !canViewUser(user) {
+		return nil, apperror.ErrUserNotFound
+	}
+	followingCount, err := s.followRepo.CountByFollowerID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	followersCount, err := s.followRepo.CountByFolloweeID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	videoCount, err := s.videoRepo.CountPublishedByAuthor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return &UserProfile{
+		User:           user,
+		FollowingCount: followingCount,
+		FollowersCount: followersCount,
+		VideoCount:     videoCount,
+	}, nil
 }
 
 func validateUsername(username string) error {

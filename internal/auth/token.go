@@ -4,7 +4,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +23,10 @@ const (
 
 	// TokenTypeAccess 用于阻止 refresh token 被当作 access token 使用。
 	TokenTypeAccess = "access"
+
+	// refresh token 用 32 字节随机串，不做成 JWT：
+	// JWT 的价值是"不查库就能验"，而 refresh 的全部意义是必须查库才能撤销，自包含没有收益。
+	refreshTokenBytes = 32
 )
 
 type Claims struct {
@@ -35,8 +41,37 @@ type TokenManager struct {
 	accessExpire time.Duration
 }
 
+// RefreshTokenCipher 负责 Refresh Token 的认证加密。
+type RefreshTokenCipher struct {
+	aead cipher.AEAD
+}
+
 func NewTokenManager(secret string, accessExpire time.Duration) *TokenManager {
 	return &TokenManager{secret: []byte(secret), accessExpire: accessExpire}
+}
+
+// NewRefreshTokenCipher 创建 AES-256-GCM 加密器。
+func NewRefreshTokenCipher(key []byte) (*RefreshTokenCipher, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("refresh encryption key must be 32 bytes, got %d", len(key))
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("create AES cipher: %w", err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("create GCM cipher: %w", err)
+	}
+	return &RefreshTokenCipher{aead: aead}, nil
+}
+
+func NewRefreshToken() (string, error) {
+	buf := make([]byte, refreshTokenBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate refresh token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 func (tm *TokenManager) AccessExpire() time.Duration { return tm.accessExpire }
@@ -92,27 +127,6 @@ func (tm *TokenManager) ParseAccessToken(tokenString string) (*Claims, error) {
 	return claims, nil
 }
 
-// RefreshTokenCipher 负责 Refresh Token 的认证加密。
-type RefreshTokenCipher struct {
-	aead cipher.AEAD
-}
-
-// NewRefreshTokenCipher 创建 AES-256-GCM 加密器。
-func NewRefreshTokenCipher(key []byte) (*RefreshTokenCipher, error) {
-	if len(key) != 32 {
-		return nil, fmt.Errorf("refresh encryption key must be 32 bytes, got %d", len(key))
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("create AES cipher: %w", err)
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("create GCM cipher: %w", err)
-	}
-	return &RefreshTokenCipher{aead: aead}, nil
-}
-
 // Encrypt 使用随机 Nonce 加密 Refresh Token，返回 Base64 URL 编码结果。
 func (c *RefreshTokenCipher) Encrypt(plaintext string) (string, error) {
 	if plaintext == "" {
@@ -146,4 +160,11 @@ func (c *RefreshTokenCipher) Decrypt(encoded string) (string, error) {
 		return "", fmt.Errorf("decrypt refresh token: %w", err)
 	}
 	return string(plaintext), nil
+}
+
+// HashRefreshToken 落库前哈希：数据库泄露时凭证不可直接使用。
+// 32 字节随机串没有字典攻击面，不需要 bcrypt 这类慢哈希。
+func HashRefreshToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }

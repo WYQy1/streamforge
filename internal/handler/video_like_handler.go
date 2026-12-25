@@ -6,12 +6,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/WYQy1/streamforge/internal/model"
+	"github.com/WYQy1/streamforge/internal/pagination"
 	"github.com/WYQy1/streamforge/internal/response"
 )
 
 type VideoLikeService interface {
 	Like(ctx context.Context, userID, videoID uint64) error
 	Unlike(ctx context.Context, userID, videoID uint64) error
+	ListLikedVideos(ctx context.Context, userID uint64, cursor *pagination.Cursor, limit int) (pagination.Page[model.Video], error)
 }
 
 type VideoLikeHandler struct {
@@ -23,11 +26,7 @@ func NewVideoLikeHandler(likeSvc VideoLikeService) *VideoLikeHandler {
 }
 
 func (h *VideoLikeHandler) Like(c *gin.Context) {
-	userID, ok := requireUserID(c)
-	if !ok {
-		return
-	}
-	videoID, ok := lookupPathID(c, "id", "video")
+	userID, videoID, ok := requireUserAndVideoID(c)
 	if !ok {
 		return
 	}
@@ -39,11 +38,7 @@ func (h *VideoLikeHandler) Like(c *gin.Context) {
 }
 
 func (h *VideoLikeHandler) Unlike(c *gin.Context) {
-	userID, ok := requireUserID(c)
-	if !ok {
-		return
-	}
-	videoID, ok := lookupPathID(c, "id", "video")
+	userID, videoID, ok := requireUserAndVideoID(c)
 	if !ok {
 		return
 	}
@@ -52,4 +47,17 @@ func (h *VideoLikeHandler) Unlike(c *gin.Context) {
 		return
 	}
 	response.Ok(c, http.StatusOK, "unlike success")
+}
+
+func (h *VideoLikeHandler) ListLikedVideos(c *gin.Context) {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+	limit, cursor, ok := parsePagination(c)
+	if !ok {
+		return
+	}
+	page, err := h.likeSvc.ListLikedVideos(c.Request.Context(), userID, cursor, limit)
+	respondPage(c, page, err, toVideoListResponse)
 }

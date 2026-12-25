@@ -38,18 +38,26 @@ func (r *UserFollowRepository) Exists(ctx context.Context, followerID uint64, fo
 	return count > 0, nil
 }
 
+// CountByFollowerID 统计当前关注的正常用户数量（排除已封禁的关注对象，与关注列表一致）。
 func (r *UserFollowRepository) CountByFollowerID(ctx context.Context, followerID uint64) (int64, error) {
 	var count int64
-	result := r.db.WithContext(ctx).Model(&model.UserFollow{}).Where("follower_id = ?", followerID).Count(&count)
+	result := r.db.WithContext(ctx).Table("user_follows AS uf").
+		Joins("JOIN users AS u ON u.id = uf.followee_id").
+		Where("uf.follower_id = ? AND u.status = ?", followerID, model.UserStatusActive).
+		Count(&count)
 	if result.Error != nil {
 		return 0, result.Error
 	}
 	return count, nil
 }
 
+// CountByFolloweeID 统计正常粉丝数量（排除已封禁的粉丝，与粉丝列表一致）。
 func (r *UserFollowRepository) CountByFolloweeID(ctx context.Context, followeeID uint64) (int64, error) {
 	var count int64
-	result := r.db.WithContext(ctx).Model(&model.UserFollow{}).Where("followee_id = ?", followeeID).Count(&count)
+	result := r.db.WithContext(ctx).Table("user_follows AS uf").
+		Joins("JOIN users AS u ON u.id = uf.follower_id").
+		Where("uf.followee_id = ? AND u.status = ?", followeeID, model.UserStatusActive).
+		Count(&count)
 	if result.Error != nil {
 		return 0, result.Error
 	}
@@ -71,7 +79,8 @@ func (r *UserFollowRepository) listFollows(ctx context.Context, userID uint64, c
 	query := r.db.WithContext(ctx).Table("user_follows AS uf").
 		Select("u.id, u.username, u.nickname, u.avatar_url, uf.created_at AS followed_at, uf.id AS follow_id").
 		Joins("JOIN users AS u ON u.id = uf."+joinColumn).
-		Where(whereColumn+" = ?", userID)
+		Where(whereColumn+" = ?", userID).
+		Where("u.status = ?", model.UserStatusActive)
 	query = applyKeyset(query, "uf.created_at", "uf.id", cursor, keysetDesc)
 
 	items := make([]dto.FollowingItem, 0, limit+1)

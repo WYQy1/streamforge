@@ -12,13 +12,13 @@ import (
 	"github.com/WYQy1/streamforge/internal/response"
 )
 
+// contextKeyUser 存放已经查出来的用户对象，同一请求里多个中间件共用，不重复查库。
+const contextKeyUser = "current_user"
+
 // UserLoader 按 ID 取用户。需要判断账号状态或角色的中间件用它。
 type UserLoader interface {
 	GetByID(ctx context.Context, id uint64) (*model.User, error)
 }
-
-// contextKeyUser 存放已经查出来的用户对象，同一请求里多个中间件共用，不重复查库。
-const contextKeyUser = "current_user"
 
 // UserStatusMiddleware 校验账号状态。
 // 只校验 session 不够：账号被禁用后，手里尚未过期的 access token 仍然能通过，
